@@ -1,10 +1,19 @@
 # hasp -- optional per-locker PAM policy
 #
 # Install as /etc/pam.d/hasp-lock only after reviewing it against the
-# distribution's own PAM stack.  Without it hasp uses /etc/pam.d/login, and on
-# a machine that has neither it keeps a minimal pam_unix service in
-# $XDG_RUNTIME_DIR/hasp/pam.d.  A file that exists and refuses is never
-# bypassed.
+# distribution's own PAM stack.  Without it hasp borrows a session stack
+# (login, system-auth, password-auth or common-auth), and on a machine that has
+# none it keeps a minimal pam_unix service in $XDG_RUNTIME_DIR/hasp/pam.d.
+#
+# This file, while it can run, owns the answer: hasp verifies before locking
+# that every module named here is installed and that pam_unix has a setuid
+# unix_chkpwd, and a stack that passes is never bypassed.  What it does not do
+# is stand in the way of a machine it cannot run on -- a store-built hasp whose
+# pam_unix points at a helper from another system, for example.  Such a stack
+# would refuse every password, so hasp falls back to the host's unix_chkpwd
+# (the same credential check pam_unix makes) unless HASP_LOCK_STRICT=1, and
+# presents a lock that unlocks without a password if that is missing too.
+# Set HASP_LOCK_FAIL_CLOSED=1 to refuse to lock at all instead.
 #
 # The first three auth lines use pam_faillock so guesses are throttled even
 # when the hasp UI process is restarted.  Sites without pam_faillock can use:

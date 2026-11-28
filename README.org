@@ -15,13 +15,27 @@ the lock a lock.  This project is that part of the desktop.
   primary output.
 - Authenticates with PAM at run time, without linking `libpam`.  It loads the
   running system's library, because that library owns the module directory and
-  knows the setuid helper those modules execute.
-- Falls back to the host's setuid `unix_chkpwd` only when no administrator PAM
-  service owns the answer, the helper is a trustworthy root-owned setuid file,
-  and `HASP_LOCK_STRICT` is off.
-- Fails closed: no username field, one attempt at a time, the password wiped as
-  soon as PAM has seen it, a doubling delay after each refusal, no close
-  button, no Escape, no command-line or D-Bus unlock path.
+  knows the setuid helper those modules execute.  A distribution library is
+  reached from a store-built process by opening its own `DT_NEEDED`
+  dependencies first, so a Nix or Guix hasp still uses the machine's real PAM
+  stack wherever the process's C library is new enough for it.
+- Verifies that stack before covering the screen: every module it requires has
+  to be installed in the loaded library's own module directory, and a
+  `pam_unix` verifier has to have a setuid `unix_chkpwd` it can reach.  "The
+  library loaded" is not an answer.
+- Falls back to the host's setuid `unix_chkpwd` when no PAM stack on the
+  machine could check a password — the same credential check `pam_unix` makes —
+  unless `HASP_LOCK_STRICT` is on.  A stack that runs is never bypassed: only
+  one that cannot run at all is.
+- Never traps its owner.  When nothing on the machine can check a password the
+  lock screen says so and unlocks on Enter, space, Escape or a click instead of
+  asking for one; a password screen that keeps answering "authentication is
+  unavailable" becomes that screen too.  `HASP_LOCK_FAIL_CLOSED` refuses to
+  lock in that situation instead.
+- Fails closed otherwise: no username field, one attempt at a time, the
+  password wiped as soon as PAM has seen it, a doubling delay after each
+  refusal, no close button, no click-outside that ends the lock, and no
+  command-line or D-Bus unlock path.
 - Follows logind: `Lock`, `PrepareForSleep(true)` (with a sleep-delay
   inhibitor until a surface is really up) and the session's `Active=false`.
 - Wears a Scheme theme: colours, clock and date formats, sizes, copy and extra
@@ -34,14 +48,19 @@ Guile 3.0 development files, GTK4, gtk4-layer-shell and pkg-config are needed.
 ```sh
 cargo build
 cargo test
-cargo run -- --check     # what this machine can do, no password requested
-cargo run -- --lock      # take the lock now
+cargo run -- --check       # what this machine can do, no password requested
+cargo run -- --test-auth   # check one password here, and say who answered
+cargo run -- --lock        # take the lock now
 ```
 
 `--lock-now` presents the lock screen in the foreground; `--lock` starts it as a
 separate process and returns.  `--watch` follows logind in a standalone process
 and starts `--lock` for `Lock`, `PrepareForSleep(true)` and the session's
-`Active=false`.  A host shell can run `hasp --watch` and `hasp --lock` as
+`Active=false`.  `--check` prints what this machine can do without asking for a
+password, and `--test-auth` checks one password in the terminal and says whether
+the stack accepted it, refused it, or could not check it at all — the two
+commands to reach for when a lock screen will not take a password one knows is
+right.  A host shell can run `hasp --watch` and `hasp --lock` as
 programs, or call the same entry points as a library (`hasp::locker::lock()` and
 `hasp::locker::watch()`); neither path requires the other project.
 
@@ -60,8 +79,10 @@ it with the pinned channel: `guix time-machine --channels=channels.scm -- build
 -f guix.scm`.
 
 Review [[file:packaging/pam/hasp-lock][the PAM example]] before installing it as
-`/etc/pam.d/hasp-lock`; without that file hasp uses `login`, a private
-`pam_unix` service, or the checked `unix_chkpwd` fallback described below.
+`/etc/pam.d/hasp-lock`; without that file hasp uses a session stack
+(`login`, `system-auth`, `password-auth` or `common-auth`), a private
+`pam_unix` service, or the host's `unix_chkpwd`, in the order described under
+PAM below.
 
 ## The Scheme theme
 
@@ -77,6 +98,7 @@ Review [[file:packaging/pam/hasp-lock][the PAM example]] before installing it as
                  #:date-format "%A, %d %B"
                  #:prompt "Enter the passphrase"
                  #:locked-message "Locked"
+                 #:unavailable-message "This machine cannot check a password. Press Enter to unlock."
                  #:panel-radius 24
                  #:extra-css ".hasp-lock-clock { letter-spacing: 2px; }")
 ```
@@ -95,7 +117,9 @@ in `<prefix>/share/guile/site/3.0` and `/usr/share/guile/site/3.0`.
 | --- | --- |
 | `HASP_BIN` | The `hasp` binary `--lock` and `--watch` should start.  Without it, a sibling `hasp` or `$PATH` is used. |
 | `HASP_SCHEME_DIR` | Root of the `(hasp theme)` module, for development and staged installs. |
+| `HASP_PAM_LIB` | The `libpam` to load, by absolute path.  Reported even when it does not load: a typo here is a configuration error. |
 | `HASP_LOCK_STRICT` | `1`, `true`, `yes` or `on`: PAM or nothing, never `unix_chkpwd`. |
+| `HASP_LOCK_FAIL_CLOSED` | `1`, `true`, `yes` or `on`: refuse to lock at all when no password can be checked, instead of presenting a lock that unlocks without one. |
 | `HASP_LOCK_STATE_FILE` | Where the failed-attempt count is kept. |
 | `HASP_LOCK_READY_FILE` | Internal: written once a surface is actually on screen. |
 | `HASP_LOCK_LIVE_FILE` | Internal: the marker a shell's supervisor uses to restart a locker that died without unlocking. |
@@ -105,26 +129,69 @@ in `<prefix>/share/guile/site/3.0` and `/usr/share/guile/site/3.0`.
 The stack is chosen once, before the screen is covered:
 
 1. an administrator's `/etc/pam.d/hasp-lock`, if present, is authoritative;
-2. otherwise `/etc/pam.d/login`;
+2. otherwise a session stack: `login`, then `system-auth` and `password-auth`
+   (the RHEL spelling), then `common-auth` (Debian and Arch keep the greeter
+   policy there), looked for in `/etc/pam.d`, `/usr/lib/pam.d` and the other
+   directories the loaded library names;
 3. otherwise a private `pam_unix` service hasp writes to
-   `$XDG_RUNTIME_DIR/hasp/pam.d/hasp-lock` (directory `0700`, file `0600`, no
-   symlinks);
-4. otherwise the host's setuid `unix_chkpwd`, under the fallback policy above.
+   `$XDG_RUNTIME_DIR/hasp/pam.d/hasp-lock` (directories `0700`, file `0600`, no
+   symlinks, every component owned by the session user);
+4. otherwise the host's setuid `unix_chkpwd`, if one is installed and
+   trustworthy and `HASP_LOCK_STRICT` is off;
+5. otherwise nothing, and the lock screen unlocks without a password (or
+   refuses to lock, with `HASP_LOCK_FAIL_CLOSED`).
 
-`hasp --check` prints which one answered, which library loaded, and whether the
-helper is allowed.  It never asks for a password.
+Whichever of those wins has to be *verified*, because PAM can start a stack it
+cannot then run.  A stack is only accepted when
+
+- the loaded `libpam` starts it, and
+- every module it requires for `auth` and `account` is installed in that
+  library's own module directory (read from the library's bytes, so a
+  `/nix/store/...-linux-pam/lib/security` build is not confused with
+  `/usr/lib64/security`), and
+- a `pam_unix` verifier has a helper it can reach: the `unix_chkpwd` path its
+  own build baked in, or a setuid-root module, or a readable shadow entry.
+
+`hasp --check` prints all of it — the library, the stack, the module directory,
+the helper, why a candidate was refused — and never asks for a password.
+`hasp --test-auth` checks one password in the terminal and says whether the
+stack accepted it, refused it, or could not check it at all.
 
 The private stack exists because a store-built binary (Nix, Guix) links its own
-C library, so the host `libpam` cannot be loaded into it; the store's own
-`pam_unix` cannot reach the host's setuid helper.  Asking the host's
-`unix_chkpwd` directly is the same credential check `pam_unix` makes, through
-the one helper every distribution installs for exactly this purpose.
+C library, so the host `libpam` cannot always be loaded into it: that library
+may want the host's `libaudit` and `libeconf`, which the store's loader does not
+search.  hasp opens those dependencies itself, from the object's own
+`DT_NEEDED` entries, so the host stack is used whenever the running C library is
+new enough for it.  When it is not, the store's own `pam_unix` is the one that
+runs, and its helper is the store's `unix_chkpwd` — not setuid, so every
+password would come back "authentication is unavailable".  That is exactly what
+the verification above detects, and why the host's `unix_chkpwd` is asked
+directly: it is the same credential check `pam_unix` makes, through the one
+helper every distribution installs for this purpose.
+
+## When no password can be checked
+
+A lock that nobody can open is a brick, not a lock.  If the preflight finds
+nothing that can check this session's password, the lock screen still covers the
+session, still takes the compositor's lock, and explains the situation instead
+of asking for a password: Enter, space, Escape or the Unlock button ends it.
+Nothing unlocks on its own, and nothing about the session lock changes.
+
+A password screen whose attempts keep coming back "authentication is
+unavailable" becomes that screen after two attempts: the answer does not depend
+on what was typed, so asking again would only keep the owner out.  The lock log
+says so, and the failure counter is cleared.
+
+`HASP_LOCK_FAIL_CLOSED=1` (or `HASP_LOCK_STRICT=1`) is for sites that would
+rather not lock at all than lock without a password: hasp then refuses to cover
+the session and logs why.
 
 ## Layout
 
 ```
-src/auth.rs      PAM, the helper fallback, the per-user service, the boundary tests
-src/policy.rs    retry delay and submission policy, no UI
+src/auth.rs      PAM, the verified capability, the helper fallback, the per-user service
+src/elf.rs       the DT_NEEDED entries of a library, so a store build can load a host one
+src/policy.rs    retry delay, submission and give-up policy, no UI
 src/locker.rs    session-lock and layer-shell surfaces, supervisor, logind triggers
 src/logind.rs    the D-Bus signals that ask for a lock
 src/theme.rs     the Rust theme model and the CSS it generates

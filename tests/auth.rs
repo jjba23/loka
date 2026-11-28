@@ -1,4 +1,5 @@
-// hasp -- a Wayland shell written in Rust, GTK4 and GNU Guile Scheme
+// hasp -- a Wayland lock screen and session authenticator written in Rust,
+// GTK4 and GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -11,42 +12,48 @@ use hasp::auth::{self, PasswordPath, password_path};
 
 #[test]
 fn a_password_path_is_pam_then_the_helper_then_nothing() {
-    // A stack this process can start is enough on its own.
-    assert_eq!(password_path(true, false, false, false), PasswordPath::Pam);
-    assert_eq!(password_path(true, true, false, false), PasswordPath::Pam);
+    // A stack this process verified is enough on its own, whatever the strict
+    // setting says: the helper is only a stand-in for a stack that cannot run.
+    assert_eq!(password_path(true, false, false), PasswordPath::Pam);
+    assert_eq!(password_path(true, true, false), PasswordPath::Pam);
+    assert_eq!(password_path(true, true, true), PasswordPath::Pam);
 
-    // Without PAM, only a machine with no administrator policy, a helper and
-    // strict mode off can still check a password.
-    assert_eq!(
-        password_path(false, false, true, false),
-        PasswordPath::Helper
-    );
-    assert_eq!(password_path(false, true, true, false), PasswordPath::None);
-    assert_eq!(password_path(false, false, true, true), PasswordPath::None);
-    assert_eq!(
-        password_path(false, false, false, false),
-        PasswordPath::None
-    );
+    // Without PAM, a machine with a helper and strict mode off can still check.
+    assert_eq!(password_path(false, true, false), PasswordPath::Helper);
+    assert_eq!(password_path(false, true, true), PasswordPath::None);
+    assert_eq!(password_path(false, false, false), PasswordPath::None);
 }
 
 #[test]
-fn candidates_are_absolute_unique_and_host_first() {
+fn candidates_exist_and_are_searched_host_first() {
     let paths = auth::candidates();
 
-    assert!(paths.len() >= 2, "the list always names a fallback");
-    assert_eq!(paths[0], "/usr/lib64/libpam.so.0");
-    assert_eq!(paths.last().map(String::as_str), Some("libpam.so.0"));
+    assert!(paths.len() >= 2, "the loader's own search is always last");
+
+    // The last entries are bare sonames: the loader knows paths this list
+    // cannot, and a store build needs it to find its own library.
+    assert_eq!(paths.last().map(String::as_str), Some("libpam.2.dylib"));
+    assert!(paths.iter().any(|path| path == "libpam.so.0"));
 
     for (index, path) in paths.iter().enumerate() {
-        if path.as_str() == "libpam.so.0" {
-            assert_eq!(index, paths.len() - 1, "the soname is the last resort");
-
-            continue;
+        if path.contains('/') {
+            assert!(path.starts_with('/'), "{path} is not absolute");
+            assert!(path.contains("libpam"), "{path} is not a PAM library");
         }
 
-        assert!(path.starts_with('/'), "{path} is not absolute");
-        assert!(path.ends_with("libpam.so.0"), "{path} is not libpam");
         assert!(!paths[index + 1..].contains(path), "{path} repeats");
+    }
+
+    // A distribution library comes before the store copy the build linked
+    // against: only the distribution one knows the host's setuid helper.
+    let host = paths
+        .iter()
+        .position(|path| path == "/usr/lib64/libpam.so.0")
+        .or_else(|| paths.iter().position(|path| path.contains("/usr/lib")));
+    let store = paths.iter().position(|path| path.contains("/nix/store/"));
+
+    if let (Some(host), Some(store)) = (host, store) {
+        assert!(host < store, "the host library is tried first");
     }
 }
 
@@ -57,13 +64,15 @@ fn the_per_user_service_is_private_and_reusable() {
 
     assert_eq!(directory, runtime.path().join("hasp").join("pam.d"));
 
-    let mode = std::fs::metadata(&directory)
-        .expect("the service directory")
-        .permissions()
-        .mode()
-        & 0o777;
+    for path in [runtime.path().join("hasp"), directory.clone()] {
+        let mode = std::fs::metadata(&path)
+            .expect("the service directory")
+            .permissions()
+            .mode()
+            & 0o777;
 
-    assert_eq!(mode, 0o700);
+        assert_eq!(mode, 0o700, "{} is not private", path.display());
+    }
 
     let file = directory.join("hasp-lock");
     let contents = std::fs::read_to_string(&file).expect("the service file");
@@ -88,6 +97,7 @@ fn an_unsafe_runtime_directory_is_refused() {
     assert_eq!(auth::confdir(std::path::Path::new("")), None);
     assert_eq!(auth::confdir(std::path::Path::new("run/user/1000")), None);
 
+    // A symlink where the service file goes.
     let runtime = tempfile::tempdir().expect("a temporary runtime directory");
     let directory = runtime.path().join("hasp").join("pam.d");
 
@@ -101,10 +111,40 @@ fn an_unsafe_runtime_directory_is_refused() {
         .expect("a symlink in the way");
 
     assert_eq!(auth::confdir(runtime.path()), None);
+
+    // A symlink where a directory of the path goes: a PAM service another
+    // location could swap would be a password thief.
+    let linked = tempfile::tempdir().expect("a temporary runtime directory");
+    let target = linked.path().join("target");
+
+    std::fs::create_dir_all(&target).expect("the target directory");
+    std::os::unix::fs::symlink(&target, linked.path().join("hasp")).expect("a symlinked root");
+
+    assert_eq!(auth::confdir(linked.path()), None);
 }
 
 #[test]
-fn the_local_helper_is_setuid_root_or_absent() {
+fn a_directory_others_can_write_is_made_private_or_refused() {
+    let runtime = tempfile::tempdir().expect("a temporary runtime directory");
+    let root = runtime.path().join("hasp");
+
+    std::fs::create_dir_all(&root).expect("the service directory");
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).expect("a lax mode");
+
+    // The mode is set rather than assumed: the directory may predate this call.
+    let directory = auth::confdir(runtime.path()).expect("the directory is repaired");
+
+    let mode = std::fs::metadata(&directory)
+        .expect("the service directory")
+        .permissions()
+        .mode()
+        & 0o777;
+
+    assert_eq!(mode, 0o700);
+}
+
+#[test]
+fn the_local_helper_is_a_privileged_root_file_or_absent() {
     let Some(helper) = auth::local_helper() else {
         // A build sandbox or a container without shadow simply has none.
         return;
@@ -114,7 +154,10 @@ fn the_local_helper_is_setuid_root_or_absent() {
 
     assert!(metadata.is_file());
     assert_eq!(metadata.uid(), 0);
-    assert!(metadata.mode() & 0o4000 != 0, "{helper} is not setuid");
+    assert!(
+        metadata.mode() & 0o6000 != 0,
+        "{helper} grants no privilege, so it cannot read the shadow database"
+    );
     assert_eq!(
         metadata.mode() & 0o022,
         0,
@@ -131,20 +174,12 @@ fn the_session_user_is_the_process_owner() {
 }
 
 #[test]
-fn an_administrator_policy_never_falls_back_to_the_helper() {
-    // Whether or not a helper exists, and whatever the strict setting is, a
-    // hasp-lock or login service file owns the answer.
-    assert!(!auth::fallback_allowed(true, true, false));
-    assert!(!auth::fallback_allowed(true, true, true));
-    assert!(!auth::fallback_allowed(true, false, false));
-    assert!(!auth::fallback_allowed(true, false, true));
-}
-
-#[test]
-fn the_helper_needs_no_policy_a_present_helper_and_a_lax_setting() {
-    assert!(auth::fallback_allowed(false, true, false));
-    assert!(!auth::fallback_allowed(false, true, true));
-    assert!(!auth::fallback_allowed(false, false, false));
+fn the_helper_needs_no_strict_mode_and_a_trustworthy_helper() {
+    // The rule is only consulted when no PAM stack could check a password, so
+    // a refusal here never overrides a stack that works.
+    assert!(auth::fallback_allowed(false, true));
+    assert!(!auth::fallback_allowed(true, true));
+    assert!(!auth::fallback_allowed(false, false));
 }
 
 #[test]
@@ -158,4 +193,29 @@ fn strict_mode_reads_the_documented_spellings() {
     }
 
     assert!(!auth::strict_from_value(None));
+}
+
+#[test]
+fn the_capability_says_whether_a_password_can_be_checked() {
+    let password = auth::Capability::Pam {
+        library: "/usr/lib64/libpam.so.0".to_owned(),
+        service: "login".to_owned(),
+        modules: std::path::PathBuf::from("/usr/lib64/security"),
+    };
+
+    assert!(password.checks_passwords());
+    assert!(password.summary().contains("login"));
+
+    let helper = auth::Capability::Helper {
+        helper: "/usr/sbin/unix_chkpwd".to_owned(),
+    };
+
+    assert!(helper.checks_passwords());
+
+    let none = auth::Capability::NoPassword {
+        reason: "nothing can check a password".to_owned(),
+    };
+
+    assert!(!none.checks_passwords());
+    assert!(none.summary().contains("passwordless"));
 }

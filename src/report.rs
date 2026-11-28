@@ -7,13 +7,13 @@
 //! What `hasp --check` prints, and what a shell's own check reports.
 //!
 //! Nothing here asks for a password or takes a lock.  It reads the same
-//! decisions the lock screen will make: which PAM library loads, which stack
-//! answers, whether the setuid helper may stand in, and whether a surface can
-//! be presented at all.
+//! decisions the lock screen will make: which PAM library loads and can run
+//! which stack, whether the setuid helper may stand in, whether any password
+//! can be checked at all, and whether a surface can be presented.
 
 use std::fmt::Write;
 
-use crate::auth::{self, Stack};
+use crate::auth::{self, Capability, Stack};
 use crate::{locker, theme};
 
 /// The report as text, ready to print.
@@ -31,6 +31,22 @@ pub fn text() -> String {
 
     let _ = writeln!(report, "presentation: {}", locker::presentation_summary());
     let _ = writeln!(report, "theme: {}", theme::summary());
+
+    // The decision the lock screen will act on, before the facts behind it:
+    // every line below explains this one.
+    let capability = auth::capability();
+    let _ = writeln!(report, "authentication: {}", capability.summary());
+    let _ = writeln!(
+        report,
+        "lock screen: {}",
+        match auth::blocker() {
+            // A fail-closed configuration refuses the passwordless screen.
+            Some(reason) => format!("refuses to lock ({reason})"),
+            None if capability.checks_passwords() => "asks for a password".to_owned(),
+            None => "unlocks without a password (no check can succeed on this machine)".to_owned(),
+        }
+    );
+
     let _ = writeln!(report, "pam candidates:");
 
     for candidate in auth::candidates() {
@@ -43,16 +59,9 @@ pub fn text() -> String {
         let _ = writeln!(report, "  {candidate}{present}");
     }
 
-    let _ = writeln!(
-        report,
-        "loaded: {}",
-        auth::pam_path().unwrap_or_else(|| "none".to_owned())
-    );
+    let _ = writeln!(report, "loaded: {}", auth::pam_path().unwrap_or("none"));
 
-    let stack = auth::stack_plan();
-    let admin_policy = matches!(stack, Stack::Admin(_));
-
-    match stack {
+    match auth::planned_stack() {
         Stack::Admin(name) => {
             let _ = writeln!(report, "service: {name} (administrator policy)");
         }
@@ -66,7 +75,7 @@ pub fn text() -> String {
         Stack::LocalFallback => {
             let _ = writeln!(
                 report,
-                "service: none; only the host's unix_chkpwd can answer"
+                "service: none; only the host's unix_chkpwd could answer"
             );
         }
     }
@@ -82,26 +91,36 @@ pub fn text() -> String {
     );
     let _ = writeln!(
         report,
-        "helper fallback: {}",
-        if auth::fallback_allowed(admin_policy, helper.is_some(), strict) {
-            "allowed (no administrator policy)"
-        } else if admin_policy {
-            "refused (administrator policy is authoritative)"
-        } else if strict {
-            "refused (strict mode)"
+        "fail closed: {}",
+        if auth::fail_closed_mode() {
+            "on (never lock when no password can be checked)"
         } else {
-            "refused (no trustworthy helper)"
+            "off (a passwordless lock screen is preferred to being locked out)"
+        }
+    );
+    let _ = writeln!(
+        report,
+        "helper fallback: {}",
+        if !auth::fallback_allowed(strict, helper.is_some()) {
+            if strict {
+                "refused (strict mode)"
+            } else {
+                "refused (no trustworthy helper)"
+            }
+        } else if matches!(capability, Capability::Pam { .. }) {
+            "allowed, but unused (a PAM stack can check a password)"
+        } else {
+            "used (no PAM stack on this machine could check a password)"
         }
     );
 
-    let _ = writeln!(
-        report,
-        "authentication preflight: {}",
-        match auth::blocker() {
-            None => "allowed (a password can be checked)".to_owned(),
-            Some(reason) => format!("refused ({reason})"),
+    if !auth::notes().is_empty() {
+        let _ = writeln!(report, "probe:");
+
+        for note in auth::notes() {
+            let _ = writeln!(report, "  {note}");
         }
-    );
+    }
 
     report
 }

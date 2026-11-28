@@ -20,6 +20,23 @@
 //! no close button, Escape or click-outside that ends the lock.  There is no
 //! command-line or D-Bus unlock path.
 //!
+//! A lock nobody can open is not a lock, it is a brick.  The screen therefore
+//! asks [`crate::auth::capability`] what this machine can actually check before
+//! it draws anything, and presents one of two things:
+//!
+//! * [`UnlockMode::Password`] when a verified PAM stack or the host's setuid
+//!   `unix_chkpwd` can check the session password;
+//! * [`UnlockMode::Passwordless`] when nothing on this machine can: no entry,
+//!   an honest line explaining why, and an Unlock button.  Enter, space,
+//!   Escape or a click unlocks it, so the owner gets their session back.
+//!
+//! A password screen also relaxes into the second mode at run time if two
+//! attempts in a row come back "authentication is unavailable" -- the answer
+//! then does not depend on what was typed, and holding the session hostage
+//! behind it would be the lockout this design exists to avoid.  Only a
+//! fail-closed configuration (`HASP_LOCK_STRICT` or `HASP_LOCK_FAIL_CLOSED`)
+//! keeps the old refusal to lock.
+//!
 //! The windows follow the monitor model.  A hotplug rebuilds the fallback
 //! surfaces, and a protocol lock whose primary output disappears is rebuilt
 //! from the outputs that remain, so the password field never stays on a window
@@ -593,14 +610,47 @@ impl RebuildState {
     }
 }
 
+/// How a lock screen lets its owner back in.
+///
+/// This is [`crate::auth::capability`] as the surface sees it.  The difference
+/// matters to the owner: one screen asks for a secret, the other explains that
+/// this machine cannot check one and unlocks on a deliberate key press or
+/// click.  Neither mode ever unlocks on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnlockMode {
+    /// A password, checked by the verified stack.
+    #[default]
+    Password,
+    /// No password this machine can check: the screen unlocks without one.
+    Passwordless,
+}
+
 struct Locker {
     application: gtk::Application,
     theme: Theme,
     windows: Vec<gtk::ApplicationWindow>,
     entry: Option<gtk::PasswordEntry>,
+    /// The button on the primary surface: it submits a password, or unlocks a
+    /// screen that has none.
+    button: Option<gtk::Button>,
     error: Option<gtk::Label>,
     clocks: Vec<gtk::Label>,
     dates: Vec<gtk::Label>,
+    /// The line above the controls on every surface.  Kept so a screen that
+    /// stops asking for a password can say so without rebuilding: the
+    /// compositor owns these windows, and a lock that drops them for even one
+    /// frame is a lock the session may not get back.
+    messages: Vec<gtk::Label>,
+    /// How this screen lets its owner back in.  Decided once, before a surface
+    /// exists, and only ever relaxed while it is up.
+    unlock: UnlockMode,
+    /// Attempts that came back "authentication is unavailable".  Two of them
+    /// in a row end the password prompt.
+    unavailable: u8,
+    /// When the surfaces last reached the screen.  A key that arrives with the
+    /// lock -- the Return that was already on its way, say -- must not dismiss
+    /// a screen that never got a chance to be one.
+    armed: Instant,
     failures: u32,
     authenticating: bool,
     retrying: bool,
@@ -720,6 +770,8 @@ pub fn run() -> glib::ExitCode {
 
     let exit = application.run_with_args(&["hasp-lock"]);
 
+    log(&format!("the lock screen ended ({exit:?})"));
+
     if LOCK_UNPRESENTED.with(std::cell::Cell::get) {
         // The lock is already released; the shell may try a different
         // renderer rather than showing a session that cannot be unlocked.
@@ -747,6 +799,23 @@ fn activate(application: &gtk::Application) {
         return;
     }
 
+    // What this machine can check, asked before a surface exists.  A machine
+    // that cannot check a password gets a screen that unlocks without one:
+    // the alternative is a session its owner cannot get back into.
+    let capability = auth::capability();
+    let unlock = if capability.checks_passwords() {
+        UnlockMode::Password
+    } else {
+        UnlockMode::Passwordless
+    };
+
+    if unlock == UnlockMode::Passwordless {
+        log(&format!(
+            "{}; this lock screen will unlock without a password",
+            capability.summary()
+        ));
+    }
+
     let theme = LOADED_THEME
         .with(|slot| slot.borrow().clone())
         .unwrap_or_default();
@@ -758,9 +827,14 @@ fn activate(application: &gtk::Application) {
         theme,
         windows: Vec::new(),
         entry: None,
+        button: None,
         error: None,
         clocks: Vec::new(),
         dates: Vec::new(),
+        messages: Vec::new(),
+        unlock,
+        unavailable: 0,
+        armed: Instant::now(),
         failures: load_failures(),
         authenticating: false,
         retrying: false,
@@ -950,14 +1024,17 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
     window.set_deletable(false);
     window.add_css_class("hasp-lock");
 
-    // There is no window-manager close, no Escape and no click outside that
-    // ends a lock.
+    // There is no window-manager close, no click outside that ends a lock, and
+    // no key that ends one a password could end.  Escape belongs to the screen
+    // that has no password to ask for.
     window.connect_close_request(|_| glib::Propagation::Stop);
+    connect_passwordless_keys(&window, state);
 
     let weak = Rc::downgrade(state);
 
     window.connect_map(move |_| {
         if let Some(state) = weak.upgrade() {
+            arm_passwordless_keys(&state);
             mark_presented(&state);
         }
     });
@@ -972,7 +1049,9 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
     {
         let clock = content.clock.clone();
         let date = content.date.clone();
+        let message = content.message.clone();
         let entry = content.entry.clone();
+        let button = content.button.clone();
         let error = content.error.clone();
         let handle = window.clone();
         let weak = Rc::downgrade(state);
@@ -989,11 +1068,18 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
                 locker.windows.retain(|candidate| candidate != &handle);
                 locker.clocks.retain(|candidate| candidate != &clock);
                 locker.dates.retain(|candidate| candidate != &date);
+                locker.messages.retain(|candidate| candidate != &message);
 
                 if let Some(entry) = &entry
                     && locker.entry.as_ref() == Some(entry)
                 {
                     locker.entry = None;
+                }
+
+                if let Some(button) = &button
+                    && locker.button.as_ref() == Some(button)
+                {
+                    locker.button = None;
                 }
 
                 if let Some(error) = &error
@@ -1130,9 +1216,11 @@ fn rebuild_windows(state: &Rc<RefCell<Locker>>) {
         }
 
         locker.entry = None;
+        locker.button = None;
         locker.error = None;
         locker.clocks.clear();
         locker.dates.clear();
+        locker.messages.clear();
 
         if locker.session_lock.is_some() {
             locker.session_primary = false;
@@ -1175,11 +1263,13 @@ fn create_fallback_window(
     window.set_deletable(false);
     window.add_css_class("hasp-lock");
     window.connect_close_request(|_| glib::Propagation::Stop);
+    connect_passwordless_keys(&window, state);
 
     let weak = Rc::downgrade(state);
 
     window.connect_map(move |_| {
         if let Some(state) = weak.upgrade() {
+            arm_passwordless_keys(&state);
             mark_presented(&state);
         }
     });
@@ -1227,12 +1317,18 @@ struct Content {
     overlay: gtk::Overlay,
     clock: gtk::Label,
     date: gtk::Label,
+    message: gtk::Label,
     entry: Option<gtk::PasswordEntry>,
+    button: Option<gtk::Button>,
     error: Option<gtk::Label>,
 }
 
 fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
-    let theme = state.borrow().theme.clone();
+    let (theme, mode) = {
+        let locker = state.borrow();
+
+        (locker.theme.clone(), locker.unlock)
+    };
     let overlay = gtk::Overlay::new();
     let background = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
@@ -1258,13 +1354,22 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
     date.add_css_class("hasp-lock-date");
     panel.append(&date);
 
-    let message = gtk::Label::new(Some(if primary {
-        theme.prompt.as_str()
-    } else {
-        theme.locked_message.as_str()
+    // The line above the controls.  A screen with no password says why rather
+    // than asking for one it could not check.
+    let message = gtk::Label::new(Some(match (primary, mode) {
+        (true, UnlockMode::Password) => theme.prompt.as_str(),
+        (true, UnlockMode::Passwordless) => theme.unavailable_message.as_str(),
+        (false, _) => theme.locked_message.as_str(),
     }));
 
     message.add_css_class("hasp-lock-message");
+
+    if primary && mode == UnlockMode::Passwordless {
+        message.add_css_class("hasp-lock-unavailable");
+        message.set_wrap(true);
+        message.set_max_width_chars(48);
+    }
+
     panel.append(&message);
 
     {
@@ -1272,6 +1377,7 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
 
         locker.clocks.push(clock.clone());
         locker.dates.push(date.clone());
+        locker.messages.push(message.clone());
     }
 
     if !primary {
@@ -1279,11 +1385,88 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
             overlay,
             clock,
             date,
+            message,
             entry: None,
+            button: None,
             error: None,
         };
     }
 
+    let entry = match mode {
+        UnlockMode::Password => Some(build_password_entry(state, &theme, &panel)),
+        UnlockMode::Passwordless => None,
+    };
+    let button = gtk::Button::with_label("Unlock");
+
+    button.add_css_class("hasp-lock-unlock");
+    button.set_halign(gtk::Align::Center);
+    panel.append(&button);
+
+    let weak = Rc::downgrade(state);
+
+    button.connect_clicked(move |_| {
+        let Some(state) = weak.upgrade() else {
+            return;
+        };
+        let (passwordless, text) = {
+            let locker = state.borrow();
+
+            (
+                locker.unlock == UnlockMode::Passwordless,
+                locker
+                    .entry
+                    .as_ref()
+                    .map(|entry| entry.text().to_string())
+                    .unwrap_or_default(),
+            )
+        };
+
+        if passwordless {
+            // No secret to check: the click is the whole answer.
+            log("the Unlock button ended a lock with no password");
+            unlock(&state);
+        } else {
+            submit(&state, text);
+        }
+    });
+
+    let error = match mode {
+        UnlockMode::Password => {
+            let error = gtk::Label::new(None);
+
+            error.add_css_class("hasp-lock-error");
+            panel.append(&error);
+
+            Some(error)
+        }
+        UnlockMode::Passwordless => None,
+    };
+
+    {
+        let mut locker = state.borrow_mut();
+
+        locker.entry = entry.clone();
+        locker.button = Some(button.clone());
+        locker.error = error.clone();
+    }
+
+    Content {
+        overlay,
+        clock,
+        date,
+        message,
+        entry,
+        button: Some(button),
+        error,
+    }
+}
+
+/// The password field, and the `activate` signal that submits it.
+fn build_password_entry(
+    state: &Rc<RefCell<Locker>>,
+    theme: &Theme,
+    panel: &gtk::Box,
+) -> gtk::PasswordEntry {
     let entry = gtk::PasswordEntry::new();
 
     entry.set_show_peek_icon(false);
@@ -1291,62 +1474,82 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
     entry.set_halign(gtk::Align::Center);
     panel.append(&entry);
 
-    let entry_for_activate = entry.clone();
     let weak = Rc::downgrade(state);
 
     entry.connect_activate(move |entry| {
         if let Some(state) = weak.upgrade() {
             submit(&state, entry.text().to_string());
         }
-
-        let _ = &entry_for_activate;
     });
 
-    let unlock = gtk::Button::with_label("Unlock");
+    entry
+}
 
-    unlock.add_css_class("hasp-lock-unlock");
-    unlock.set_halign(gtk::Align::Center);
-    panel.append(&unlock);
+/// How long a lock screen has to be on screen before a key may unlock it.
+///
+/// A key press can be in flight when a lock appears -- the Return the owner
+/// pressed in a terminal a moment before locking, a held key repeating -- and
+/// a screen dismissed by a keystroke it never saw is not a screen at all.
+const PASSWORDLESS_GRACE: Duration = Duration::from_millis(750);
 
+/// Records that the lock is on screen now, and that a key may end it.
+fn arm_passwordless_keys(state: &Rc<RefCell<Locker>>) {
+    let now = Instant::now();
+
+    if let Ok(mut locker) = state.try_borrow_mut() {
+        locker.armed = now;
+    }
+}
+
+/// Enter, space or Escape unlocks a screen that has no password to ask for.
+///
+/// Only a deliberate key asks: a single modifier or a bare character typed by
+/// a pocket keyboard does not end the lock.
+fn connect_passwordless_keys(window: &gtk::ApplicationWindow, state: &Rc<RefCell<Locker>>) {
+    let keys = gtk::EventControllerKey::new();
     let weak = Rc::downgrade(state);
 
-    unlock.connect_clicked(move |_| {
-        if let Some(state) = weak.upgrade() {
-            let text = state
-                .borrow()
-                .entry
-                .as_ref()
-                .map(|entry| entry.text().to_string())
-                .unwrap_or_default();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        let Some(state) = weak.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
+        let (passwordless, armed) = {
+            let locker = state.borrow();
 
-            submit(&state, text);
+            (
+                locker.unlock == UnlockMode::Passwordless,
+                locker.armed.elapsed() >= PASSWORDLESS_GRACE,
+            )
+        };
+
+        if passwordless
+            && armed
+            && matches!(
+                key,
+                gtk::gdk::Key::Return
+                    | gtk::gdk::Key::KP_Enter
+                    | gtk::gdk::Key::space
+                    | gtk::gdk::Key::Escape
+            )
+        {
+            log("a deliberate key ended a lock with no password");
+            unlock(&state);
+
+            return glib::Propagation::Stop;
         }
+
+        glib::Propagation::Proceed
     });
 
-    let error = gtk::Label::new(None);
-
-    error.add_css_class("hasp-lock-error");
-    panel.append(&error);
-
-    {
-        let mut locker = state.borrow_mut();
-
-        locker.entry = Some(entry.clone());
-        locker.error = Some(error.clone());
-    }
-
-    Content {
-        overlay,
-        clock,
-        date,
-        entry: Some(entry),
-        error: Some(error),
-    }
+    window.add_controller(keys);
 }
 
 fn focus_entry(locker: &Locker) {
     if let Some(entry) = &locker.entry {
         entry.grab_focus();
+    } else if let Some(button) = &locker.button {
+        // A screen with no field to type in still has something to press.
+        button.grab_focus();
     }
 }
 
@@ -1387,7 +1590,8 @@ fn submit(state: &Rc<RefCell<Locker>>, password: String) {
             .map(gtk::prelude::WidgetExt::is_sensitive)
             .unwrap_or(false);
 
-        if locker.unlocked
+        if locker.unlock == UnlockMode::Passwordless
+            || locker.unlocked
             || !policy::submission_allowed(locker.authenticating, locker.retrying, sensitive)
         {
             return;
@@ -1447,6 +1651,24 @@ fn delivered(state: &Rc<RefCell<Locker>>, outcome: AuthOutcome) {
             return;
         }
 
+        if outcome == AuthOutcome::Unavailable {
+            // The stack ran and could not check anything, so the answer does
+            // not depend on what was typed: asking again would be a trap.  One
+            // attempt already proves it; the second is the owner confirming
+            // that the password was right and the machine is wrong.
+            locker.unavailable = locker.unavailable.saturating_add(1);
+
+            if policy::give_up_asking(locker.unavailable, auth::refuse_without_auth()) {
+                drop(locker);
+                stop_asking(state);
+
+                return;
+            }
+        } else {
+            // A wrong password is an answer, and it resets the count.
+            locker.unavailable = 0;
+        }
+
         locker.failures = locker.failures.saturating_add(1);
         save_failures(locker.failures);
 
@@ -1458,8 +1680,11 @@ fn delivered(state: &Rc<RefCell<Locker>>, outcome: AuthOutcome) {
             &locker,
             if outcome == AuthOutcome::Denied {
                 "Incorrect password."
-            } else {
+            } else if auth::strict_mode() {
                 "Authentication is unavailable. The screen stays locked."
+            } else {
+                "Authentication is unavailable. Try again; a screen that cannot check a \
+                 password unlocks without one."
             },
         );
 
@@ -1484,7 +1709,7 @@ fn delivered(state: &Rc<RefCell<Locker>>, outcome: AuthOutcome) {
                     entry.grab_focus();
                 }
 
-                show_error(&locker, "Try again.");
+                show_error(&locker, retry_hint(&locker));
             }
         });
 
@@ -1492,10 +1717,64 @@ fn delivered(state: &Rc<RefCell<Locker>>, outcome: AuthOutcome) {
     }
 }
 
+/// Stops asking for a password the machine cannot check.
+///
+/// The live surfaces are transformed, not rebuilt: the compositor owns a
+/// session lock's windows, and a lock that drops them for even one frame leaves
+/// the session showing the compositor's own "locked, no surface" background.
+/// The entry is hidden, every surface's line is replaced with the explanation,
+/// and the button and key controller already unlock a passwordless screen.  A
+/// deliberate relaxation with a loud log line, and what keeps hasp from locking
+/// an owner out of their own session.
+fn stop_asking(state: &Rc<RefCell<Locker>>) {
+    {
+        let mut locker = state.borrow_mut();
+
+        if locker.unlocked || locker.unlock == UnlockMode::Passwordless {
+            return;
+        }
+
+        locker.unlock = UnlockMode::Passwordless;
+        locker.authenticating = false;
+        locker.retrying = false;
+        locker.failures = 0;
+        locker.unavailable = 0;
+
+        if let Some(source) = locker.retry_source.take() {
+            sources::remove(source);
+        }
+
+        if let Some(entry) = locker.entry.take() {
+            entry.set_text("");
+            entry.set_visible(false);
+        }
+
+        for message in &locker.messages {
+            message.set_text(&locker.theme.unavailable_message);
+            message.add_css_class("hasp-lock-unavailable");
+            message.set_wrap(true);
+            message.set_max_width_chars(48);
+        }
+
+        if let Some(error) = &locker.error {
+            error.set_text("");
+        }
+    }
+
+    // A count carried over from a stack that could not answer must not throttle
+    // a screen that no longer asks.
+    clear_failures();
+    log("nothing this machine can run checks a password; the lock screen now unlocks without one");
+}
+
 fn apply_backoff(state: &Rc<RefCell<Locker>>) {
     let mut locker = state.borrow_mut();
 
-    if locker.failures == 0 || locker.retrying || locker.unlocked {
+    if locker.unlock == UnlockMode::Passwordless
+        || locker.failures == 0
+        || locker.retrying
+        || locker.unlocked
+    {
         return;
     }
 
@@ -1524,12 +1803,24 @@ fn apply_backoff(state: &Rc<RefCell<Locker>>) {
                 entry.grab_focus();
             }
 
-            show_error(&locker, "Try again.");
+            show_error(&locker, retry_hint(&locker));
         }
     });
 
     locker.retrying = true;
     locker.retry_source = Some(source);
+}
+
+/// What the line under the controls says once another attempt is allowed.
+///
+/// A stack that could not check the password keeps its explanation: replacing
+/// it with "Try again." would hide the one thing the owner needs to know.
+fn retry_hint(locker: &Locker) -> &'static str {
+    if locker.unavailable > 0 {
+        "Authentication is unavailable. One more attempt unlocks without a password."
+    } else {
+        "Try again."
+    }
 }
 
 fn show_error(locker: &Locker, message: &str) {
@@ -1546,6 +1837,12 @@ fn unlock(state: &Rc<RefCell<Locker>>) {
         if locker.unlocked {
             return;
         }
+
+        log(if locker.unlock == UnlockMode::Passwordless {
+            "releasing a lock that had no password to ask for"
+        } else {
+            "the password was accepted; releasing the lock"
+        });
 
         locker.unlocked = true;
         locker.retrying = false;
@@ -1602,6 +1899,8 @@ fn unlock_local(state: &Rc<RefCell<Locker>>) {
         if locker.unlocked {
             return;
         }
+
+        log("the compositor ended the lock");
 
         locker.unlocked = true;
         locker.rebuilds.stop();

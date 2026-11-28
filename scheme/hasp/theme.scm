@@ -22,6 +22,7 @@
 ;;   entry-width      the password entry's minimum width, in pixels
 ;;   prompt           the line above the password entry
 ;;   locked-message   the line every other monitor shows
+;;   unavailable-message  what a lock that cannot check a password says
 ;;   extra-css        CSS appended after the generated rules
 ;;
 ;; A user file at $XDG_CONFIG_HOME/hasp/theme.scm (normally
@@ -61,6 +62,8 @@
    (cons 'entry-width 320)
    (cons 'prompt "Enter your password")
    (cons 'locked-message "Locked")
+   (cons 'unavailable-message
+         "Authentication is unavailable on this machine. Press Enter or click Unlock.")
    (cons 'extra-css "")))
 
 (define (copy-theme theme)
@@ -90,6 +93,7 @@
                           entry-width
                           prompt
                           locked-message
+                          unavailable-message
                           extra-css)
   "Change the lock screen's look.
 
@@ -108,6 +112,7 @@ strftime(3) strings; EXTRA-CSS is appended after the generated stylesheet."
   (when entry-width (set-theme! 'entry-width entry-width))
   (when prompt (set-theme! 'prompt prompt))
   (when locked-message (set-theme! 'locked-message locked-message))
+  (when unavailable-message (set-theme! 'unavailable-message unavailable-message))
   (when extra-css (set-theme! 'extra-css extra-css))
   %theme)
 
