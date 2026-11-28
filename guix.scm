@@ -12,6 +12,7 @@
              ((guix licenses)
               #:prefix license:)
              (gnu packages admin)
+             (gnu packages freedesktop)
              (gnu packages glib)
              (gnu packages gtk)
              (gnu packages guile)
