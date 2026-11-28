@@ -55,7 +55,9 @@ The installer stages the binary, `(hasp theme)`, the reviewed PAM example and
 the documentation.  It accepts `--destdir` for a distribution recipe and
 `--no-build` when a package build already produced the binary.  A standalone
 Nix expression is in `default.nix`, and `guix.scm`/`manifest.scm` provide the
-Guix package and development shell.
+Guix package and development shell.  The Guix package needs Rust 1.92, so build
+it with the pinned channel: `guix time-machine --channels=channels.scm -- build
+-f guix.scm`.
 
 Review [[file:packaging/pam/hasp-lock][the PAM example]] before installing it as
 `/etc/pam.d/hasp-lock`; without that file hasp uses `login`, a private
