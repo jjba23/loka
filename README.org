@@ -1,0 +1,144 @@
+# hasp
+
+A Wayland lock screen and session authenticator, written in **Rust**, **GTK4**
+and **GNU Guile Scheme**.
+
+A *hasp* is the metal latch a padlock closes through: the small part that makes
+the lock a lock.  This project is that part of the desktop.
+
+## What it does
+
+- Takes a real lock.  On a compositor with `ext-session-lock-v1` the compositor
+  owns the surfaces, so nothing can be drawn above them and the session stays
+  locked if hasp dies.  A compositor without the protocol gets one overlay
+  layer surface per output, with the keyboard grabbed exclusively on the
+  primary output.
+- Authenticates with PAM at run time, without linking `libpam`.  It loads the
+  running system's library, because that library owns the module directory and
+  knows the setuid helper those modules execute.
+- Falls back to the host's setuid `unix_chkpwd` only when no administrator PAM
+  service owns the answer, the helper is a trustworthy root-owned setuid file,
+  and `HASP_LOCK_STRICT` is off.
+- Fails closed: no username field, one attempt at a time, the password wiped as
+  soon as PAM has seen it, a doubling delay after each refusal, no close
+  button, no Escape, no command-line or D-Bus unlock path.
+- Follows logind: `Lock`, `PrepareForSleep(true)` (with a sleep-delay
+  inhibitor until a surface is really up) and the session's `Active=false`.
+- Wears a Scheme theme: colours, clock and date formats, sizes, copy and extra
+  CSS all come from `(hasp theme)`.
+
+## Build and run
+
+Guile 3.0 development files, GTK4, gtk4-layer-shell and pkg-config are needed.
+
+```sh
+cargo build
+cargo test
+cargo run -- --check     # what this machine can do, no password requested
+cargo run -- --lock      # take the lock now
+```
+
+`--lock-now` presents the lock screen in the foreground; `--lock` starts it as a
+separate process and returns.  `--watch` follows logind in a standalone process
+and starts `--lock` for `Lock`, `PrepareForSleep(true)` and the session's
+`Active=false`.  A host shell can run `hasp --watch` and `hasp --lock` as
+programs, or call the same entry points as a library (`hasp::locker::lock()` and
+`hasp::locker::watch()`); neither path requires the other project.
+
+## Install
+
+```sh
+scripts/install.sh --prefix=/usr/local
+```
+
+The installer stages the binary, `(hasp theme)`, the reviewed PAM example and
+the documentation.  It accepts `--destdir` for a distribution recipe and
+`--no-build` when a package build already produced the binary.  A standalone
+Nix expression is in `default.nix`, and `guix.scm`/`manifest.scm` provide the
+Guix package and development shell.
+
+Review [[file:packaging/pam/hasp-lock][the PAM example]] before installing it as
+`/etc/pam.d/hasp-lock`; without that file hasp uses `login`, a private
+`pam_unix` service, or the checked `unix_chkpwd` fallback described below.
+
+## The Scheme theme
+
+`scheme/hasp/theme.scm` carries the defaults.  Put overrides in
+`$XDG_CONFIG_HOME/hasp/theme.scm` (`~/.config/hasp/theme.scm`):
+
+```scheme
+(configure-lock! #:background "#07090d"
+                 #:panel "#12161d"
+                 #:foreground "#e8ecf5"
+                 #:clock-format "%H:%M:%S"
+                 #:clock-size 88
+                 #:date-format "%A, %d %B"
+                 #:prompt "Enter the passphrase"
+                 #:locked-message "Locked"
+                 #:panel-radius 24
+                 #:extra-css ".hasp-lock-clock { letter-spacing: 2px; }")
+```
+
+The file is evaluated inside `(hasp theme)`, so no import is needed.  A key it
+does not name keeps its default.  A file that raises is reported in the lock
+log and the built-in defaults are used; the screen never starts half-themed.
+
+`HASP_SCHEME_DIR` points the loader at a development or staged module tree
+(debug builds also find the checkout automatically).  A release install looks
+in `<prefix>/share/guile/site/3.0` and `/usr/share/guile/site/3.0`.
+
+## Environment
+
+| Variable | Meaning |
+| --- | --- |
+| `HASP_BIN` | The `hasp` binary `--lock` and `--watch` should start.  Without it, a sibling `hasp` or `$PATH` is used. |
+| `HASP_SCHEME_DIR` | Root of the `(hasp theme)` module, for development and staged installs. |
+| `HASP_LOCK_STRICT` | `1`, `true`, `yes` or `on`: PAM or nothing, never `unix_chkpwd`. |
+| `HASP_LOCK_STATE_FILE` | Where the failed-attempt count is kept. |
+| `HASP_LOCK_READY_FILE` | Internal: written once a surface is actually on screen. |
+| `HASP_LOCK_LIVE_FILE` | Internal: the marker a shell's supervisor uses to restart a locker that died without unlocking. |
+
+## PAM
+
+The stack is chosen once, before the screen is covered:
+
+1. an administrator's `/etc/pam.d/hasp-lock`, if present, is authoritative;
+2. otherwise `/etc/pam.d/login`;
+3. otherwise a private `pam_unix` service hasp writes to
+   `$XDG_RUNTIME_DIR/hasp/pam.d/hasp-lock` (directory `0700`, file `0600`, no
+   symlinks);
+4. otherwise the host's setuid `unix_chkpwd`, under the fallback policy above.
+
+`hasp --check` prints which one answered, which library loaded, and whether the
+helper is allowed.  It never asks for a password.
+
+The private stack exists because a store-built binary (Nix, Guix) links its own
+C library, so the host `libpam` cannot be loaded into it; the store's own
+`pam_unix` cannot reach the host's setuid helper.  Asking the host's
+`unix_chkpwd` directly is the same credential check `pam_unix` makes, through
+the one helper every distribution installs for exactly this purpose.
+
+## Layout
+
+```
+src/auth.rs      PAM, the helper fallback, the per-user service, the boundary tests
+src/policy.rs    retry delay and submission policy, no UI
+src/locker.rs    session-lock and layer-shell surfaces, supervisor, logind triggers
+src/logind.rs    the D-Bus signals that ask for a lock
+src/theme.rs     the Rust theme model and the CSS it generates
+src/guile.rs     the reviewed Guile runtime boundary
+src/report.rs    --check
+scheme/hasp/theme.scm
+packaging/pam/hasp-lock   optional reviewed PAM stack (pam_faillock + pam_unix)
+```
+
+## Used by whelk
+
+whelk links hasp as a path dependency and calls `hasp::locker` for its lock
+action, idle timeout and logind triggers.  The shell keeps no lock code of its
+own.  Packaging a whelk build now needs the `hasp` binary installed beside it
+(or `HASP_BIN` set), because the lock must be a separate process.
+
+## License
+
+MIT.  Copyright © Josep Bigorra.

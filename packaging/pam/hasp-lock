@@ -1,0 +1,20 @@
+# hasp -- optional per-locker PAM policy
+#
+# Install as /etc/pam.d/hasp-lock only after reviewing it against the
+# distribution's own PAM stack.  Without it hasp uses /etc/pam.d/login, and on
+# a machine that has neither it keeps a minimal pam_unix service in
+# $XDG_RUNTIME_DIR/hasp/pam.d.  A file that exists and refuses is never
+# bypassed.
+#
+# The first three auth lines use pam_faillock so guesses are throttled even
+# when the hasp UI process is restarted.  Sites without pam_faillock can use:
+#
+#   auth required pam_unix.so
+#   account required pam_unix.so
+#
+auth required pam_faillock.so preauth silent audit deny=5 unlock_time=900
+auth [success=1 default=ignore] pam_unix.so nullok
+auth [default=die] pam_faillock.so authfail audit deny=5 unlock_time=900
+auth sufficient pam_faillock.so authsucc audit deny=5 unlock_time=900
+account required pam_faillock.so
+account required pam_unix.so
