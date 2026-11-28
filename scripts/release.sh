@@ -109,7 +109,7 @@ verify() {
 
   cargo fmt --all --check
   cargo clippy --all-targets --locked -- -D warnings
-  xvfb-run -a cargo test --locked
+  cargo test --locked
 
   local tmp
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/hasp-smoke.XXXXXX")
