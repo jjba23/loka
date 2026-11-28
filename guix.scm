@@ -26,7 +26,7 @@
 (define-public hasp
   (package
     (name "hasp")
-    (version "0.1.0")
+    (version "0.1.1")
     (source
      (local-file %source-dir
                  #:recursive? #t
