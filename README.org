@@ -361,7 +361,12 @@ scripts/distro-build.sh --distro arch --distro debian
 #+end_src
 
 It needs =podman= or =docker= and nothing else: the toolchain, the build inputs
-and the runtime libraries are installed inside the image.  A run copies the
+and the runtime libraries are installed inside the image.
+
+The toolchain and the cargo registry are cached in
+=${XDG_CACHE_HOME:-~/.cache}/distro-build= (set =DISTRO_BUILD_CACHE= to put
+them elsewhere), so a second run against the same image is much faster than
+the first.  A run copies the
 working tree in -- not the tag -- so what is tested is what is about to be
 committed, and then:
 
