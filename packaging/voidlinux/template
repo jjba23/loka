@@ -35,7 +35,7 @@ license="MIT"
 homepage="https://github.com/jjba23/loka"
 changelog="https://raw.githubusercontent.com/jjba23/loka/trunk/NEWS.org"
 distfiles="${homepage}/archive/refs/tags/v${version}.tar.gz"
-checksum=
+checksum=b770fd93bb1b30b57a1c74596611cc2738cc231b79e4a928d82b19bdfe762c56
 
 do_check() {
 	# The lock cannot be tested without a display, and GLib must not write
