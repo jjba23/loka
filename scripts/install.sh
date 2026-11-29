@@ -15,10 +15,12 @@ root=$PWD
 
 usage() {
   cat <<'EOF'
-Usage: scripts/install.sh [--prefix DIR] [--destdir DIR] [--debug] [--no-build]
+Usage: scripts/install.sh [--prefix DIR] [--destdir DIR] [--binary PATH]
+                          [--debug] [--no-build]
 
   --prefix DIR   install prefix (default: /usr/local)
   --destdir DIR  staging root, as used by package recipes (or $DESTDIR)
+  --binary PATH  install this loka instead of building one
   --debug        install the debug profile
   --no-build     use the existing binary in the target directory
 EOF
@@ -26,6 +28,7 @@ EOF
 
 prefix=/usr/local
 destdir=${DESTDIR:-}
+binary=
 debug=0
 build=1
 
@@ -47,6 +50,17 @@ while [[ $# -gt 0 ]]; do
       ;;
     --destdir=*)
       destdir=${1#--destdir=}
+      shift
+      ;;
+    --binary)
+      [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+      binary=$2
+      build=0
+      shift 2
+      ;;
+    --binary=*)
+      binary=${1#--binary=}
+      build=0
       shift
       ;;
     --debug)
@@ -76,7 +90,12 @@ fi
 
 profile=release
 [[ $debug -eq 1 ]] && profile=debug
-binary=$root/target/$profile/loka
+
+if [[ -n "$binary" ]]; then
+  [[ $binary = /* ]] || binary=$root/$binary
+else
+  binary=$root/target/$profile/loka
+fi
 
 [[ -x "$binary" ]] || {
   printf 'install: %s is missing; run without --no-build first\n' "$binary" >&2

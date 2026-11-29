@@ -1,0 +1,44 @@
+#!/usr/bin/make -f
+# loka -- a lock screen and session authenticator written in Rust, GTK4 and
+# GNU Guile Scheme
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# Cargo.toml asks for Rust 1.92 (edition 2024), which is newer than the rustc
+# in bookworm: build this package where cargo and rustc can satisfy
+# rust-version, from backports or from a toolchain installed beside the
+# distribution's own.  `cargo build' fetches crates.io; a hermetic build vendors
+# the registry first (cargo vendor, plus a .cargo/config.toml source
+# replacement) and adds --offline to the three cargo commands below.
+#
+# PAM is linked, so libpam0g is a build dependency and arrives at run time
+# through ${shlibs:Depends}.  The reviewed stack stays documentation:
+# /usr/share/doc/loka/pam/loka-lock is installed by scripts/install.sh and is
+# never copied to /etc/pam.d by this package.
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --locked --bin loka
+
+# A lock test that never maps a window still needs a display, and the theme
+# tests resolve against the icon theme a desktop would have installed: that is
+# what xvfb-run plus hicolor-icon-theme and adwaita-icon-theme are for.
+override_dh_auto_test:
+	mkdir -p $(CURDIR)/debian/loka-test-home
+	HOME=$(CURDIR)/debian/loka-test-home \
+	XDG_RUNTIME_DIR=$(CURDIR)/debian/loka-test-home \
+	GTK_A11Y=test GDK_BACKEND=x11 GSK_RENDERER=cairo \
+	xvfb-run -a cargo test --locked
+
+# scripts/install.sh stages the binary, the (loka config) and (loka theme)
+# modules, the PAM example, the documents and the licence -- the same tree the
+# Guix and Nix recipes install.
+override_dh_auto_install:
+	scripts/install.sh --prefix=/usr --destdir=$(CURDIR)/debian/loka --no-build
+
+override_dh_auto_clean:
+	cargo clean
+	rm -rf $(CURDIR)/debian/loka-test-home

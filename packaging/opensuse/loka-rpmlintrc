@@ -1,0 +1,5 @@
+addFilter("spelling-error .*Wayland")
+addFilter("spelling-error .*loka")
+addFilter("spelling-error .*pam_unix")
+addFilter("spelling-error .*unix_chkpwd")
+addFilter("spelling-error .*guile")

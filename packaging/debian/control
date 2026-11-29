@@ -1,0 +1,37 @@
+Source: loka
+Section: x11
+Priority: optional
+Maintainer: Josep Bigorra <jjbigorra@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               cargo,
+               rustc,
+               pkg-config,
+               libgtk-4-dev,
+               libgtk4-layer-shell-dev,
+               guile-3.0-dev,
+               libwayland-dev,
+               libpam0g-dev,
+               libglib2.0-dev,
+               xvfb,
+               dbus,
+               hicolor-icon-theme,
+               adwaita-icon-theme
+Standards-Version: 4.6.2
+Homepage: https://github.com/jjba23/loka
+Rules-Requires-Root: no
+
+Package: loka
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, guile-3.0
+Description: Wayland lock screen and session authenticator
+ loka covers the session and will not let go: it asks the compositor for
+ ext-session-lock-v1, falls back to a layer-shell surface where the protocol is
+ missing, and verifies the password through PAM.
+ .
+ Its colours and layout are described in a GNU Guile Scheme theme that loka
+ evaluates itself with libguile, and a settings file that is missing or broken
+ still leaves a working lock: a colour is never a reason to leave a session
+ unlocked.  The reviewed PAM stack ships as documentation
+ (/usr/share/doc/loka/pam/loka-lock), not as /etc/pam.d/loka-lock; without it
+ loka borrows a session stack, writes a private pam_unix service, or falls back
+ to unix_chkpwd, in that order.

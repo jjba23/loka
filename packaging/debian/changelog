@@ -1,0 +1,14 @@
+loka (0.4.0-1) unstable; urgency=medium
+
+  * Initial packaging.  The package installs the lock screen, the (loka config)
+    settings language and the (loka theme) module, the reviewed PAM stack as
+    documentation, the README, the NEWS and the licence.
+  * /etc/pam.d/loka-lock is deliberately not shipped.  The reviewed stack is
+    installed at /usr/share/doc/loka/pam/loka-lock for an administrator to read
+    before copying it; without it loka borrows a session stack, writes a private
+    pam_unix service, or falls back to unix_chkpwd.
+  * The test suite runs under xvfb-run with GTK's test accessibility backend and
+    the cairo renderer, because a lock surface cannot be constructed without a
+    display even when nothing is ever shown.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 13:20:00 +0100

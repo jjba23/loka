@@ -10,6 +10,37 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.5.0
+
+*** Security
+
+- *The lock screen has a compliance gate.*  Thirteen controls — compositor
+  enforcement, a verified password check, private PAM and runtime state, the
+  retry policy, the secret wipe, the release of a lock that cannot present —
+  are evaluated before a surface exists (see =docs/compliance.org=).  A machine
+  that fails a required control is not locked at all: the session is left as it
+  was and the reason is logged.  =loka --compliance= prints the matrix and
+  exits non-zero when a lock would be refused.
+- *The passwordless lock screen is gone.*  A screen that unlocks on Enter,
+  space, Escape or a click was not a lock, and a machine that cannot check a
+  password is now left unlocked instead of covered by one.  The same rule
+  applies at run time: two "authentication is unavailable" answers release the
+  lock with a log line rather than presenting a screen nobody can open.
+- *The layer-shell overlay is opt-in.*  A compositor without
+  =ext-session-lock-v1= gets no lock by default, because an overlay is not
+  compositor enforcement.  =LOKA_LOCK_COMPLIANCE=compat= accepts it as an
+  advisory control.
+
+*** Changed
+
+- =LOKA_LOCK_FAIL_CLOSED= is obsolete: failing closed is the only behaviour.
+  =LOKA_LOCK_STRICT= still refuses the =unix_chkpwd= fallback.
+- =#:unavailable-message= is gone with the passwordless screen, and so is the
+  =.loka-lock-unavailable= style class.  A settings file that still names the
+  key loads, and the key is ignored like any unknown option.
+- =loka --check= now prints the compliance matrix, and =loka --compliance=
+  prints it alone with an exit status.
+
 ** v0.4.0
 
 The rebrand: =hasp= is now =loka=.  The program is the same, under a name that

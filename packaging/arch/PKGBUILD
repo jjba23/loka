@@ -1,0 +1,74 @@
+# loka -- a lock screen and session authenticator written in Rust, GTK4 and
+# GNU Guile Scheme
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+# Maintainer: Josep Bigorra <jjbigorra@gmail.com>
+pkgname=loka
+pkgver=0.5.0
+pkgrel=1
+pkgdesc="Wayland lock screen and session authenticator in Rust and GNU Guile Scheme"
+arch=('x86_64' 'aarch64')
+url="https://github.com/jjba23/loka"
+license=('MIT')
+
+depends=(
+  'glib2'
+  'gtk4'
+  'gtk4-layer-shell'
+  'guile'
+  'hicolor-icon-theme'
+  'pam'
+  'wayland'
+)
+
+makedepends=(
+  'cargo'
+  'pkgconf'
+  'rust'
+  'xorg-server-xvfb'
+)
+
+# PAM is linked and the reviewed stack ships as documentation, not as
+# /etc/pam.d/loka-lock: a package may not decide how a machine authenticates.
+# Read /usr/share/doc/loka/pam/loka-lock before copying it into place; without
+# it loka borrows a session stack, writes a private pam_unix service, or falls
+# back to unix_chkpwd, in that order.
+
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# A tarball cannot carry the checksum of itself: run `updpkgsums' in this
+# directory once the release that ships this PKGBUILD is tagged, and commit what
+# it writes.  SKIP is a placeholder until then, not a policy.
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # `cargo build' fetches crates.io.  A hermetic build vendors the registry
+  # first (cargo vendor, plus a .cargo/config.toml source replacement) and adds
+  # --offline here.
+  cargo build --locked --release --bin loka
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # A lock test that never maps a window still needs a display, and GLib must
+  # not write dconf state into the build user's home.
+  export HOME="$srcdir/test-home"
+  export XDG_RUNTIME_DIR="$srcdir/test-home"
+  export GTK_A11Y=test GDK_BACKEND=x11 GSK_RENDERER=cairo
+  mkdir -p "$HOME"
+
+  xvfb-run -a cargo test --locked
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  # One installer for every recipe: scripts/install.sh stages the binary, the
+  # (loka config) and (loka theme) modules, the reviewed PAM stack, the README,
+  # the NEWS and the licence.
+  scripts/install.sh --prefix /usr --destdir "$pkgdir" --no-build
+}

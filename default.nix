@@ -23,7 +23,7 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "loka";
-  version = "0.4.0";
+  version = "0.5.0";
 
   src = lib.cleanSourceWith {
     src = ./.;

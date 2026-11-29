@@ -31,8 +31,9 @@ Usage:
   scripts/release.sh verify
   scripts/release.sh publish
 
-check       Verify that Cargo.toml and default.nix agree on VERSION.
-set-version Update both manifests to VERSION.
+check       Verify that Cargo.toml, default.nix, guix.scm and the four
+            distribution recipes agree on VERSION.
+set-version Update every manifest to VERSION.
 verify      Run the Rust tests, the install smoke test, and the Nix and Guix
             packages when those tools are installed.
 publish     Verify, create and push the tag, build a tarball/checksum, and
@@ -57,6 +58,22 @@ nix_version() {
   sed -n 's/^  version = "\([^"]*\)";/\1/p' default.nix | head -n 1
 }
 
+void_version() {
+  sed -n 's/^version=\([^ ]*\)$/\1/p' packaging/voidlinux/template | head -n 1
+}
+
+arch_version() {
+  sed -n 's/^pkgver=\(.*\)$/\1/p' packaging/arch/PKGBUILD | head -n 1
+}
+
+spec_version() {
+  sed -n 's/^Version:[[:space:]]*\(.*\)$/\1/p' packaging/opensuse/loka.spec | head -n 1
+}
+
+guix_version() {
+  sed -n 's/^    (version "\([^"]*\)")$/\1/p' guix.scm | head -n 1
+}
+
 check_version() {
   local expected=$1
   local actual
@@ -71,6 +88,26 @@ check_version() {
   actual=$(nix_version)
   [[ "$actual" == "$expected" ]] ||
     die "default.nix is '$actual', expected '$expected'"
+
+  # The distribution recipes name the release they build in their own syntax, so
+  # each one is another place the release has to agree.  The xbps-src checksum
+  # is filled when the template is copied into void-packages, the Arch sum when
+  # `updpkgsums' runs -- not here.
+  actual=$(void_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "packaging/voidlinux/template is '$actual', expected '$expected'"
+
+  actual=$(arch_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "packaging/arch/PKGBUILD is '$actual', expected '$expected'"
+
+  actual=$(spec_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "packaging/opensuse/loka.spec is '$actual', expected '$expected'"
+
+  actual=$(guix_version)
+  [[ "$actual" == "$expected" ]] ||
+    die "guix.scm is '$actual', expected '$expected'"
 }
 
 current_version() {
@@ -107,6 +144,13 @@ update_version() {
 
   sed -i "0,/^version = \"[^\"]*\"/s//version = \"${version}\"/" Cargo.toml
   sed -i "s/^  version = \"[^\"]*\";/  version = \"${version}\";/" default.nix
+  sed -i "s/^version=.*/version=${version}/" packaging/voidlinux/template
+  sed -i "s/^pkgver=.*/pkgver=${version}/" packaging/arch/PKGBUILD
+  sed -i "s/^Version:.*/Version:        ${version}/" packaging/opensuse/loka.spec
+  # Cargo.lock records the published version of this crate, and --locked
+  # refuses a stale one: refresh it here so the release tag builds.
+  cargo update --workspace --offline --quiet
+  sed -i "s/^    (version \"[^\"]*\")/    (version \"${version}\")/" guix.scm
 }
 
 verify() {
