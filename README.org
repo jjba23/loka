@@ -38,8 +38,8 @@ the lock a lock.  This project is that part of the desktop.
   command-line or D-Bus unlock path.
 - Follows logind: `Lock`, `PrepareForSleep(true)` (with a sleep-delay
   inhibitor until a surface is really up) and the session's `Active=false`.
-- Wears a Scheme theme: colours, clock and date formats, sizes, copy and extra
-  CSS all come from `(hasp theme)`.
+- Wears a Scheme settings file: colours, clock and date formats, sizes, copy
+  and extra CSS all come from `(hasp config)`, evaluated in hasp's own process.
 
 ## Build and run
 
@@ -48,21 +48,25 @@ Guile 3.0 development files, GTK4, gtk4-layer-shell and pkg-config are needed.
 ```sh
 cargo build
 cargo test
-cargo run -- --check       # what this machine can do, no password requested
-cargo run -- --test-auth   # check one password here, and say who answered
-cargo run -- --lock        # take the lock now
+cargo run -- --check            # what this machine can do, no password requested
+cargo run -- --print-settings   # the settings a lock screen would draw with
+cargo run -- --test-auth        # check one password here, and say who answered
+cargo run -- --lock             # take the lock now
 ```
 
 `--lock-now` presents the lock screen in the foreground; `--lock` starts it as a
 separate process and returns.  `--watch` follows logind in a standalone process
 and starts `--lock` for `Lock`, `PrepareForSleep(true)` and the session's
 `Active=false`.  `--check` prints what this machine can do without asking for a
-password, and `--test-auth` checks one password in the terminal and says whether
-the stack accepted it, refused it, or could not check it at all — the two
-commands to reach for when a lock screen will not take a password one knows is
-right.  A host shell can run `hasp --watch` and `hasp --lock` as
-programs, or call the same entry points as a library (`hasp::locker::lock()` and
-`hasp::locker::watch()`); neither path requires the other project.
+password, `--print-settings` prints the settings the lock screen resolved (no
+display, no lock, so a settings file is testable from a terminal), and
+`--test-auth` checks one password in the terminal and says whether the stack
+accepted it, refused it, or could not check it at all — the commands to reach for
+when a lock screen will not take a password one knows is right.  `--config PATH`
+reads a settings file other than the default.  A host shell can run
+`hasp --watch` and `hasp --lock` as programs, or call the same entry points as
+a library (`hasp::locker::lock()` and `hasp::locker::watch()`); neither path
+requires the other project.
 
 ## Install
 
@@ -70,13 +74,13 @@ programs, or call the same entry points as a library (`hasp::locker::lock()` and
 scripts/install.sh --prefix=/usr/local
 ```
 
-The installer stages the binary, `(hasp theme)`, the reviewed PAM example and
-the documentation.  It accepts `--destdir` for a distribution recipe and
-`--no-build` when a package build already produced the binary.  A standalone
-Nix expression is in `default.nix`, and `guix.scm`/`manifest.scm` provide the
-Guix package and development shell.  The Guix package needs Rust 1.92, so build
-it with the pinned channel: `guix time-machine --channels=channels.scm -- build
--f guix.scm`.
+The installer stages the binary, `(hasp config)`, `(hasp theme)`, the reviewed
+PAM example and the documentation.  It accepts `--destdir` for a distribution
+recipe and `--no-build` when a package build already produced the binary.  A
+standalone Nix expression is in `default.nix`, and `guix.scm`/`manifest.scm`
+provide the Guix package and development shell.  The Guix package needs Rust
+1.92, so build it with the pinned channel: `guix time-machine
+--channels=channels.scm -- build -f guix.scm`.
 
 Review [[file:packaging/pam/hasp-lock][the PAM example]] before installing it as
 `/etc/pam.d/hasp-lock`; without that file hasp uses a session stack
@@ -84,39 +88,95 @@ Review [[file:packaging/pam/hasp-lock][the PAM example]] before installing it as
 `pam_unix` service, or the host's `unix_chkpwd`, in the order described under
 PAM below.
 
-## The Scheme theme
+## The Scheme settings file
 
-`scheme/hasp/theme.scm` carries the defaults.  Put overrides in
-`$XDG_CONFIG_HOME/hasp/theme.scm` (`~/.config/hasp/theme.scm`):
+The lock screen's configuration is a Scheme file,
+`$XDG_CONFIG_HOME/hasp/settings.scm` (normally
+`~/.config/hasp/settings.scm`), read by hasp itself with libguile — no shell
+evaluates it.  A file imports the settings language and names what it wants to
+change:
 
 ```scheme
-(configure-lock! #:background "#07090d"
-                 #:panel "#12161d"
-                 #:foreground "#e8ecf5"
-                 #:clock-format "%H:%M:%S"
-                 #:clock-size 88
-                 #:date-format "%A, %d %B"
-                 #:prompt "Enter the passphrase"
-                 #:locked-message "Locked"
-                 #:unavailable-message "This machine cannot check a password. Press Enter to unlock."
-                 #:panel-radius 24
-                 #:extra-css ".hasp-lock-clock { letter-spacing: 2px; }")
+(use-modules (hasp config))
+
+(hasp! #:message "Locked by hasp"
+       #:prompt "Enter the passphrase"
+       #:background "#07090d"
+       #:panel "#12161d"
+       #:foreground "#e8ecf5"
+       #:error-color "#ffb4b4"
+       #:clock-format "%H:%M:%S"
+       #:date-format "%A, %d %B"
+       #:clock-size 88
+       #:date-size 20
+       #:panel-radius 24
+       #:panel-padding 40
+       #:entry-width 420
+       #:unavailable-message "This machine cannot check a password. Press Enter to unlock."
+       #:extra-css ".hasp-lock-clock { letter-spacing: 2px; }")
 ```
 
-The file is evaluated inside `(hasp theme)`, so no import is needed.  A key it
-does not name keeps its default.  A file that raises is reported in the lock
-log and the built-in defaults are used; the screen never starts half-themed.
+Every key it can name, and what each one is:
+
+| Key | Meaning |
+| --- | --- |
+| `#:message` | The line a monitor other than the primary one shows.  `#:locked-message` is the theme module's spelling of the same key and still works. |
+| `#:prompt` | The line above the password entry on the primary monitor. |
+| `#:unavailable-message` | What a lock that cannot check a password says instead of asking for one. |
+| `#:background` | The colour behind every monitor's surface. |
+| `#:panel` | The colour of the centred panel. |
+| `#:foreground` | The clock, date, prompt and message colour. |
+| `#:error-color` | "Incorrect password." and the other refusals. |
+| `#:clock-format` | A `strftime(3)` format for the clock. |
+| `#:date-format` | A `strftime(3)` format for the date under the clock. |
+| `#:clock-size` | Clock font size, in pixels (`12`–`240`). |
+| `#:date-size` | Date font size, in pixels (`8`–`96`). |
+| `#:panel-radius` | Panel corner radius, in pixels (`0`–`96`). |
+| `#:panel-padding` | Space inside the panel, in pixels (`0`–`128`). |
+| `#:entry-width` | The password entry's minimum width, in pixels (`160`–`1600`). |
+| `#:extra-css` | CSS appended after the generated rules, for what the keys do not name. |
+
+Those are the settings hasp really has: they are the theme it draws with.  There
+is deliberately no key for the PAM service or the strict/fail-closed switches —
+the stack is chosen and verified by `hasp --check`, and the environment
+variables below still own that decision, because a lock screen must not be
+talked out of a password by the file it is drawing from.
+
+A key the file does not name keeps its default, `#f` means "unset" (the default
+again), and an option this page does not know is ignored rather than refused, so
+a newer file can carry something an older hasp does not read.  The defaults live
+in `scheme/hasp/theme.scm`; `hasp --print-settings` shows what a file resolved
+to, without a display and without taking a lock:
+
+```sh
+hasp --print-settings --config ~/.config/hasp/settings.scm
+```
+
+Missing, broken, or half-written: none of them ever blocks a lock.  A file that
+is absent means the defaults, and a file that raises is reported (`hasp: could
+not read the settings: Scheme raised an exception: ...`) and the lock screen
+comes up with the defaults — a colour is never a reason to leave a session
+unlocked.  `hasp --lock` hands a path given with `--config` on to the lock
+process it starts, so both read the same file.
+
+The file is evaluated as a program: the import above is what makes `hasp!`
+available, and `--config` may point anywhere.  A file written against the theme
+module directly — `(use-modules (hasp theme))` and `(configure-lock! #:background
+"#07090d")` — is read the same way, because `(hasp config)` is a named language
+over that module rather than a second copy of it.  0.3.0 renamed the file from
+`theme.scm` to `settings.scm`; see [[file:NEWS.org][NEWS.org]].
 
 `HASP_SCHEME_DIR` points the loader at a development or staged module tree
 (debug builds also find the checkout automatically).  A release install looks
-in `<prefix>/share/guile/site/3.0` and `/usr/share/guile/site/3.0`.
+in `<prefix>/share/guile/site/3.0` and `/usr/share/guile/site/3.0`.  The working
+directory is never a module directory.
 
 ## Environment
 
 | Variable | Meaning |
 | --- | --- |
 | `HASP_BIN` | The `hasp` binary `--lock` and `--watch` should start.  Without it, a sibling `hasp` or `$PATH` is used. |
-| `HASP_SCHEME_DIR` | Root of the `(hasp theme)` module, for development and staged installs. |
+| `HASP_SCHEME_DIR` | Root of the `(hasp config)` and `(hasp theme)` modules, for development and staged installs. |
 | `HASP_PAM_LIB` | The `libpam` to load, by absolute path.  Reported even when it does not load: a typo here is a configuration error. |
 | `HASP_LOCK_STRICT` | `1`, `true`, `yes` or `on`: PAM or nothing, never `unix_chkpwd`. |
 | `HASP_LOCK_FAIL_CLOSED` | `1`, `true`, `yes` or `on`: refuse to lock at all when no password can be checked, instead of presenting a lock that unlocks without one. |
@@ -194,10 +254,12 @@ src/elf.rs       the DT_NEEDED entries of a library, so a store build can load a
 src/policy.rs    retry delay, submission and give-up policy, no UI
 src/locker.rs    session-lock and layer-shell surfaces, supervisor, logind triggers
 src/logind.rs    the D-Bus signals that ask for a lock
+src/settings.rs  --config, the scheme paths, and the settings file read into Theme
 src/theme.rs     the Rust theme model and the CSS it generates
 src/guile.rs     the reviewed Guile runtime boundary
 src/report.rs    --check
-scheme/hasp/theme.scm
+scheme/hasp/config.scm   the settings language a settings file imports
+scheme/hasp/theme.scm    the defaults, and the alist both modules answer with
 packaging/pam/hasp-lock   optional reviewed PAM stack (pam_faillock + pam_unix)
 ```
 

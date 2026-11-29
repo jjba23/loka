@@ -25,18 +25,22 @@
 ;;   unavailable-message  what a lock that cannot check a password says
 ;;   extra-css        CSS appended after the generated rules
 ;;
-;; A user file at $XDG_CONFIG_HOME/hasp/theme.scm (normally
-;; ~/.config/hasp/theme.scm) is evaluated inside this module, so it can call
-;; `configure-lock!' without importing anything:
+;; The program's own settings file, $XDG_CONFIG_HOME/hasp/settings.scm, imports
+;; `(hasp config)', which is a named language over this module:
 ;;
-;;   (configure-lock! #:background "#07090d"
-;;                    #:panel "#12161d"
-;;                    #:clock-size 88
-;;                    #:clock-format "%H:%M:%S"
-;;                    #:prompt "Enter the passphrase")
+;;   (use-modules (hasp config))
+;;   (hasp! #:background "#07090d"
+;;          #:panel "#12161d"
+;;          #:clock-size 88
+;;          #:clock-format "%H:%M:%S"
+;;          #:prompt "Enter the passphrase")
 ;;
-;; Values that are not set keep the defaults below, and a file that raises is
-;; reported and ignored rather than half-applied.
+;; `configure-lock!' stays the way a file evaluated *inside* this module
+;; changes the look, and the way `(hasp config)' applies a settings file.
+;;
+;; Values that are not set keep the defaults below, an option this module does
+;; not know is ignored rather than refused, and a file that raises is reported
+;; and ignored rather than half-applied.
 
 ;;; Code:
 
@@ -94,11 +98,14 @@
                           prompt
                           locked-message
                           unavailable-message
-                          extra-css)
+                          extra-css
+                          #:allow-other-keys)
   "Change the lock screen's look.
 
 Only the keys given are changed.  Sizes are pixels and formats are
-strftime(3) strings; EXTRA-CSS is appended after the generated stylesheet."
+strftime(3) strings; EXTRA-CSS is appended after the generated stylesheet.
+A key this module does not know is ignored, so a newer settings language can
+carry an option an older installed module has never heard of."
   (when background (set-theme! 'background background))
   (when panel (set-theme! 'panel panel))
   (when foreground (set-theme! 'foreground foreground))

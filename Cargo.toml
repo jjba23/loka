@@ -6,7 +6,7 @@
 
 [package]
 name = "hasp"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -33,9 +33,14 @@ pkg-config = "0.3"
 [dev-dependencies]
 tempfile = "3"
 
-# Guile is global and thread-affine, so its test binary has its own main
+# Guile is global and thread-affine, so its test binaries have their own main
 # instead of libtest's worker threads.
 [[test]]
 name = "theme"
 path = "tests/theme.rs"
+harness = false
+
+[[test]]
+name = "config"
+path = "tests/config.rs"
 harness = false

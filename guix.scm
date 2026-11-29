@@ -26,7 +26,7 @@
 (define-public hasp
   (package
     (name "hasp")
-    (version "0.2.0")
+    (version "0.3.0")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -55,9 +55,14 @@
                (install-file "scheme/hasp/theme.scm"
                              (string-append out
                                             "/share/guile/site/3.0/hasp"))
+               (install-file "scheme/hasp/config.scm"
+                             (string-append out
+                                            "/share/guile/site/3.0/hasp"))
                (install-file "packaging/pam/hasp-lock"
                              (string-append out "/share/doc/hasp/pam"))
                (install-file "README.org"
+                             (string-append out "/share/doc/hasp"))
+               (install-file "NEWS.org"
                              (string-append out "/share/doc/hasp"))
                (install-file "LICENSE"
                              (string-append out "/share/licenses/hasp"))))))))

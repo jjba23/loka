@@ -5,9 +5,11 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use hasp::auth::{self, AuthOutcome};
+use hasp::settings::{self, Settings};
 use hasp::{locker, report};
 
 const USAGE: &str = "\
@@ -20,17 +22,22 @@ Options:
   --lock-now      Present the lock screen in this process (internal; the lock
                   process is started with this, never by hand)
   --watch         Follow logind and lock when the session is left
+  --config PATH   Read the settings file at PATH
+                  (default: $XDG_CONFIG_HOME/hasp/settings.scm)
   --check         Print how this machine would lock and authenticate, then exit
+  --print-settings  Print the settings a lock screen would use, then exit
   --test-auth     Type a password here and print which stack checked it
   --version, -v   Print the version and exit
   -h, --help      Print this help and exit
 
-The theme is Scheme: ~/.config/hasp/theme.scm, or the installed
-(hasp theme) module for its defaults.  HASP_SCHEME_DIR overrides the module
-directory, HASP_PAM_LIB names the libpam to load, HASP_LOCK_STRICT=1 refuses
-the unix_chkpwd fallback, HASP_LOCK_FAIL_CLOSED=1 refuses to lock at all when
-no password can be checked, and HASP_BIN names the binary `--lock' should
-start.
+The settings are Scheme: ~/.config/hasp/settings.scm imports (hasp config) and
+calls (hasp! ...), or names an option of its own.  The installed module carries
+the defaults, and a missing or broken file is reported and the defaults used:
+a colour is never a reason to leave a session unlocked.
+HASP_SCHEME_DIR overrides the module directory, HASP_PAM_LIB names the libpam to
+load, HASP_LOCK_STRICT=1 refuses the unix_chkpwd fallback, HASP_LOCK_FAIL_CLOSED=1
+refuses to lock at all when no password can be checked, and HASP_BIN names the
+binary `--lock' should start.
 ";
 
 fn main() -> ExitCode {
@@ -48,14 +55,26 @@ fn run() -> Result<ExitCode, String> {
     let mut lock_now = false;
     let mut watch = false;
     let mut check = false;
+    let mut print_settings = false;
     let mut test_auth = false;
+    let mut config: Option<PathBuf> = None;
 
-    for argument in std::env::args().skip(1) {
+    let mut arguments = std::env::args().skip(1);
+
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
+            "--config" => {
+                let Some(path) = arguments.next() else {
+                    return Err("--config needs a path; try --help".to_owned());
+                };
+
+                config = Some(PathBuf::from(path));
+            }
             "--lock" | "lock" => lock = true,
             "--lock-now" | "lock-now" => lock_now = true,
             "--watch" | "watch" => watch = true,
             "--check" | "check" => check = true,
+            "--print-settings" | "print-settings" => print_settings = true,
             "--test-auth" | "test-auth" => test_auth = true,
             "--version" | "-v" | "-V" => {
                 println!("hasp {}", env!("CARGO_PKG_VERSION"));
@@ -67,12 +86,28 @@ fn run() -> Result<ExitCode, String> {
 
                 return Ok(ExitCode::SUCCESS);
             }
-            other => return Err(format!("unknown argument {other:?}; try --help")),
+            other => {
+                if let Some(path) = other.strip_prefix("--config=") {
+                    config = Some(PathBuf::from(path));
+                } else {
+                    return Err(format!("unknown argument {other:?}; try --help"));
+                }
+            }
         }
     }
 
+    let config = config.unwrap_or_else(settings::default_config_path);
+
     if check {
-        print!("{}", report::text());
+        print!("{}", report::text(&config));
+
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    // The resolved settings, without a display and without a lock: the one way
+    // to check what a settings file really means on a machine with no session.
+    if print_settings {
+        print!("{}", resolved(&config).text());
 
         return Ok(ExitCode::SUCCESS);
     }
@@ -84,14 +119,17 @@ fn run() -> Result<ExitCode, String> {
     // The lock process started by `--lock` re-enters here.  Running the lock
     // in the caller would block whichever shell asked for it.
     if lock_now {
-        return Ok(locker::run().into());
+        return Ok(locker::run(resolved(&config)).into());
     }
 
     if watch {
+        locker::use_config(config);
+
         return Ok(locker::watch().into());
     }
 
     if lock {
+        locker::use_config(config);
         locker::lock();
 
         return Ok(ExitCode::SUCCESS);
@@ -100,6 +138,22 @@ fn run() -> Result<ExitCode, String> {
     print!("{USAGE}");
 
     Ok(ExitCode::FAILURE)
+}
+
+/// The settings a lock screen works from: the file's, or the defaults when it
+/// cannot be read.
+///
+/// Locking is never refused because a settings file is wrong.  The error is
+/// reported on stderr, and the screen comes up with colours that work.
+fn resolved(config: &Path) -> Settings {
+    match settings::load(config) {
+        Ok(settings) => settings,
+        Err(error) => {
+            eprintln!("hasp: {error}; using the defaults");
+
+            Settings::unreadable(config)
+        }
+    }
 }
 
 /// `hasp --test-auth`: check one password here, in the terminal.

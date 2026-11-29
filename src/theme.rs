@@ -12,12 +12,11 @@
 //! test pins the two together, so a default changed on one side cannot drift
 //! silently on the other.
 //!
-//! A user's `~/.config/hasp/theme.scm` is evaluated inside `(hasp theme)` and
-//! calls `configure-lock!`; only the keys it names change.
+//! A user's `$XDG_CONFIG_HOME/hasp/settings.scm` imports `(hasp config)` and
+//! calls `hasp!`; only the keys it names change.  [`crate::settings`] is where
+//! that file is read, and this module is the type it resolves to.
 
-use std::path::PathBuf;
-
-use crate::guile::{Guile, SchemeValue};
+use crate::guile::SchemeValue;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
@@ -180,88 +179,6 @@ impl Theme {
 
 fn pixels(value: i64, minimum: u32, maximum: u32) -> u32 {
     value.clamp(i64::from(minimum), i64::from(maximum)) as u32
-}
-
-/// The directories `(hasp theme)` may live in, most specific first.
-///
-/// Only paths the user or the installer chose.  A relative directory and an
-/// arbitrary build directory are attacker-writable in packaged builds; the
-/// source-tree candidate is compiled in for debug builds only, so `cargo run`
-/// works from a checkout without becoming a release-time load path.
-pub fn scheme_paths() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-
-    if let Some(directory) = std::env::var_os("HASP_SCHEME_DIR") {
-        candidates.push(PathBuf::from(directory));
-    }
-
-    if let Ok(executable) = std::env::current_exe()
-        && let Some(bin) = executable.parent()
-        && let Some(prefix) = bin.parent()
-    {
-        candidates.push(prefix.join("share/guile/site/3.0"));
-    }
-
-    #[cfg(debug_assertions)]
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scheme"));
-
-    candidates.push(PathBuf::from("/usr/share/guile/site/3.0"));
-
-    let mut paths = Vec::new();
-
-    for candidate in candidates {
-        let directory = std::fs::canonicalize(&candidate).unwrap_or(candidate);
-
-        if directory.is_dir() && !paths.contains(&directory) {
-            paths.push(directory);
-        }
-    }
-
-    paths
-}
-
-/// `$XDG_CONFIG_HOME/hasp/theme.scm`, or the same under `$HOME`.
-pub fn config_path() -> Option<PathBuf> {
-    if let Some(directory) = std::env::var_os("XDG_CONFIG_HOME")
-        && !directory.is_empty()
-    {
-        return Some(PathBuf::from(directory).join("hasp").join("theme.scm"));
-    }
-
-    std::env::var_os("HOME")
-        .filter(|home| !home.is_empty())
-        .map(|home| {
-            PathBuf::from(home)
-                .join(".config")
-                .join("hasp")
-                .join("theme.scm")
-        })
-}
-
-/// Read the theme from the installed module and the user's file.
-pub fn load() -> Result<Theme, String> {
-    let guile = Guile::init(&scheme_paths())
-        .map_err(|error| format!("the Scheme runtime could not start: {error}"))?;
-
-    guile
-        .theme(config_path().as_deref())
-        .map_err(|error| format!("the lock theme could not be read: {error}"))
-}
-
-/// A one-line description for `--check`.
-pub fn summary() -> String {
-    let source = config_path()
-        .filter(|path| path.is_file())
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|| "module defaults".to_owned());
-
-    match load() {
-        Ok(theme) => format!(
-            "{source} (background {}, clock {} at {}px)",
-            theme.background, theme.clock_format, theme.clock_size
-        ),
-        Err(error) => format!("unavailable ({error})"),
-    }
 }
 
 #[cfg(test)]

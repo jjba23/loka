@@ -95,10 +95,11 @@ cp -R "$PWD/scheme/hasp" "$root/share/guile/site/3.0/hasp"
 install -Dm644 "$PWD/packaging/pam/hasp-lock" \
   "$root/share/doc/hasp/pam/hasp-lock"
 install -Dm644 "$PWD/README.org" "$root/share/doc/hasp/README.org"
+install -Dm644 "$PWD/NEWS.org" "$root/share/doc/hasp/NEWS.org"
 install -Dm644 "$PWD/LICENSE" "$root/share/licenses/hasp/LICENSE"
 
 printf 'installed hasp to %s\n' "$root/bin/hasp"
-printf 'installed (hasp theme) to %s\n' \
+printf 'installed (hasp config) and (hasp theme) to %s\n' \
   "$root/share/guile/site/3.0/hasp"
 printf 'the PAM example is %s; review it before installing it as /etc/pam.d/hasp-lock\n' \
   "$root/share/doc/hasp/pam/hasp-lock"

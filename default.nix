@@ -23,7 +23,7 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "hasp";
-  version = "0.2.0";
+  version = "0.3.0";
 
   src = lib.cleanSourceWith {
     src = ./.;
@@ -83,6 +83,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
     install -Dm644 $src/packaging/pam/hasp-lock \
       $out/share/doc/hasp/pam/hasp-lock
     install -Dm644 $src/README.org $out/share/doc/hasp/README.org
+    install -Dm644 $src/NEWS.org $out/share/doc/hasp/NEWS.org
     install -Dm644 $src/LICENSE $out/share/licenses/hasp/LICENSE
   '';
 

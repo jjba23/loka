@@ -9,7 +9,7 @@
 //! The crate owns everything a lock needs: the compositor-enforced surfaces
 //! and their layer-shell fallback, the PAM conversation and its reviewed
 //! helper fallback, the retry policy, the logind triggers, and the Scheme
-//! theme that decides how the lock is drawn.
+//! settings file that decides how the lock is drawn.
 //!
 //! One decision precedes all of it: [`auth::capability`] verifies what this
 //! machine can actually check before a surface exists.  A screen whose password
@@ -27,9 +27,10 @@
 //!
 //! The binary is deliberately small: `hasp --lock` starts a lock process,
 //! `hasp --lock-now` is the entry point that process runs, `hasp --check`
-//! reports what this machine can do without asking for a password, and
-//! `hasp --test-auth` checks one password in the terminal and says who
-//! answered.
+//! reports what this machine can do without asking for a password,
+//! `hasp --print-settings` prints the settings a lock screen would use without
+//! needing a display, and `hasp --test-auth` checks one password in the
+//! terminal and says who answered.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -40,5 +41,6 @@ pub mod locker;
 pub mod logind;
 pub mod policy;
 pub mod report;
+pub mod settings;
 pub mod sources;
 pub mod theme;

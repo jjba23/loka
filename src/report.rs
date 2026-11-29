@@ -12,12 +12,13 @@
 //! can be checked at all, and whether a surface can be presented.
 
 use std::fmt::Write;
+use std::path::Path;
 
 use crate::auth::{self, Capability, Stack};
-use crate::{locker, theme};
+use crate::{locker, settings};
 
 /// The report as text, ready to print.
-pub fn text() -> String {
+pub fn text(config: &Path) -> String {
     let mut report = String::new();
 
     let _ = writeln!(report, "hasp {}", env!("CARGO_PKG_VERSION"));
@@ -30,7 +31,20 @@ pub fn text() -> String {
     locker::init_for_report();
 
     let _ = writeln!(report, "presentation: {}", locker::presentation_summary());
-    let _ = writeln!(report, "theme: {}", theme::summary());
+
+    // The settings are resolved here, without a display: a file that cannot be
+    // read is named, and the defaults are what a lock would draw.
+    match settings::load(config) {
+        Ok(settings) => {
+            let _ = writeln!(report, "settings: {}", settings.summary());
+        }
+        Err(error) => {
+            let _ = writeln!(
+                report,
+                "settings: unavailable ({error}); the defaults apply"
+            );
+        }
+    }
 
     // The decision the lock screen will act on, before the facts behind it:
     // every line below explains this one.

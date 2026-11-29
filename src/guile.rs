@@ -6,6 +6,10 @@
 
 //! A small, safe Guile runtime for loading hasp's real Scheme configuration.
 //!
+//! A lock screen is configured by a Scheme program, not by another process:
+//! this module starts libguile, evaluates the settings file and reads the alist
+//! `(hasp config)` produces.
+//!
 //! The boundary has three rules:
 //!
 //! 1. A [`Guile`] handle is created once, on the main thread, and never moved.
@@ -21,13 +25,14 @@
 mod sys;
 
 use std::cell::Cell;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use crate::settings::Settings;
 use crate::theme::Theme;
 
-/// A Scheme value as Rust data.  Only the shapes the theme uses are named;
+/// A Scheme value as Rust data.  Only the shapes the settings use are named;
 /// everything else is [`SchemeValue::Other`] and is ignored by the caller.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SchemeValue {
@@ -179,18 +184,85 @@ impl Guile {
         self.catch(|| Ok(sys::eval(&source))).map(|_| ())
     }
 
+    /// The lock screen's settings: `(hasp config)`'s language over the theme.
+    ///
+    /// `config` is the `--config` file, and it is evaluated as a program:
+    /// it says `(use-modules (hasp config))` for itself and calls `hasp!`,
+    /// exactly as a script would, because that is the whole point of a program
+    /// reading its own settings.  The source is read here rather than handed to
+    /// Scheme's `load`, which keeps a compiled copy per path in `~/.cache/guile`
+    /// and decides whether it is fresh from a one-second timestamp, so two saves
+    /// in the same second can read yesterday's settings.
+    ///
+    /// Every read starts from the module's defaults, so a settings file that
+    /// names two keys cannot inherit the previous read's third one.  A missing
+    /// file is not an error: it answers the defaults, which is what a lock
+    /// screen with nothing configured draws.
+    pub fn settings(&self, config: &Path) -> Result<Settings, GuileError> {
+        self.eval("(use-modules (hasp theme) (hasp config))")?;
+        self.reset_theme()?;
+
+        if !config.is_file() {
+            return Ok(Settings::defaults(config));
+        }
+
+        self.eval(&read(config)?)?;
+
+        let entries = self.public_alist(c"hasp config", c"hasp-settings")?;
+
+        Ok(Settings::from_alist(config.to_path_buf(), &entries))
+    }
+
     /// Read the lock theme, optionally after evaluating `config`.
     ///
-    /// The file is evaluated inside `(hasp theme)`, so it can call
-    /// `configure-lock!` with no import of its own.  A missing file is not an
-    /// error: the module's defaults are the theme.  A file that raises is an
-    /// error, and the caller falls back to [`Theme::default`] rather than
-    /// presenting a lock with half a theme.
+    /// This is the `(hasp theme)` module on its own: `config` is evaluated
+    /// *inside* that module, so a theme file can call `configure-lock!` with no
+    /// import of its own.  A missing file is not an error: the module's defaults
+    /// are the theme.  A file that raises is an error, and the caller falls back
+    /// to [`Theme::default`] rather than presenting a lock with half a theme.
     pub fn theme(&self, config: Option<&Path>) -> Result<Theme, GuileError> {
         self.eval("(use-modules (hasp theme))")?;
 
         // Each read starts from the module's defaults, so a configuration that
         // sets two keys cannot inherit the previous read's third one.
+        self.reset_theme()?;
+
+        if let Some(config) = config.filter(|path| path.is_file()) {
+            self.eval_in_theme(config)?;
+        }
+
+        let entries = self.public_alist(c"hasp theme", c"lock-theme")?;
+
+        Ok(Theme::from_alist(&entries))
+    }
+
+    /// Evaluate one file inside `(hasp theme)`, one C call after another.
+    ///
+    /// A theme file written against the module names `configure-lock!` without
+    /// importing anything, which is what the module being current is for.  The
+    /// source, not the path, is evaluated, for the reason [`Self::settings`]
+    /// gives.
+    fn eval_in_theme(&self, config: &Path) -> Result<(), GuileError> {
+        let source = read(config)?;
+        let module = self.catch(|| Ok(sys::resolve_module(c"hasp theme")))?;
+
+        if module == self.false_value {
+            return Err(GuileError::Evaluation(
+                "could not resolve the (hasp theme) module".to_owned(),
+            ));
+        }
+
+        let _module = Root::new(module);
+        let previous = sys::set_current_module(module);
+        let evaluated = self.eval(&source);
+
+        sys::set_current_module(previous);
+        evaluated
+    }
+
+    /// Forget every `configure-lock!` call, so this read starts from the
+    /// defaults the installed module carries.
+    fn reset_theme(&self) -> Result<(), GuileError> {
         let reset = self.catch(|| {
             let procedure = sys::public_ref(c"hasp theme", c"reset-lock-theme!");
 
@@ -198,41 +270,24 @@ impl Guile {
         })?;
         let _reset = Root::new(reset);
 
-        if let Some(config) = config
-            && config.is_file()
-        {
-            let path = config.to_str().ok_or_else(|| {
-                GuileError::Evaluation(format!(
-                    "theme path is not valid UTF-8: {}",
-                    config.display()
-                ))
-            })?;
-            let path = scheme_string_literal(path);
-            let module = self.catch(|| Ok(sys::resolve_module(c"hasp theme")))?;
+        Ok(())
+    }
 
-            if module == self.false_value {
-                return Err(GuileError::Evaluation(
-                    "could not resolve the (hasp theme) module".to_owned(),
-                ));
-            }
-
-            let _module = Root::new(module);
-            let previous = sys::set_current_module(module);
-            let loaded = self.eval(&format!("(load {path})"));
-
-            sys::set_current_module(previous);
-            loaded?;
-        }
-
-        let alist = self.catch(|| {
-            let procedure = sys::public_ref(c"hasp theme", c"lock-theme");
+    /// Call a zero-argument procedure in `module` and walk the alist it
+    /// answers.
+    fn public_alist(
+        &self,
+        module: &CStr,
+        name: &CStr,
+    ) -> Result<Vec<(String, SchemeValue)>, GuileError> {
+        let value = self.catch(|| {
+            let procedure = sys::public_ref(module, name);
 
             Ok(sys::call_0(procedure))
         })?;
-        let _alist = Root::new(alist);
-        let entries = self.alist(alist)?;
+        let _value = Root::new(value);
 
-        Ok(Theme::from_alist(&entries))
+        self.alist(value)
     }
 
     fn catch(
@@ -341,6 +396,13 @@ impl Guile {
 
         Ok(values)
     }
+}
+
+/// One file's Scheme source, ready to be evaluated in place of `load`.
+fn read(config: &Path) -> Result<String, GuileError> {
+    std::fs::read_to_string(config).map_err(|error| {
+        GuileError::Evaluation(format!("could not read {}: {error}", config.display()))
+    })
 }
 
 fn eval_raw(code: &str) -> Result<sys::Scm, GuileError> {

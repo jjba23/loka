@@ -65,8 +65,9 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use crate::auth::{self, AuthOutcome};
 use crate::logind::{self, Trigger};
 use crate::policy;
+use crate::settings::Settings;
 use crate::sources;
-use crate::theme::{self, Theme};
+use crate::theme::Theme;
 
 thread_local! {
     /// The last lock process this shell started, so a second logind trigger
@@ -100,6 +101,10 @@ thread_local! {
     static RESTARTS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static SUPERVISING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// The settings file `--lock` and `--watch` hand to the lock process they
+/// start, when the user named one.  Set once, before the first spawn.
+static SETTINGS_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Exit status for "the lock was requested but no surface reached the screen".
 /// The locker has released the compositor lock by the time it returns this,
@@ -148,6 +153,20 @@ pub fn watch() -> glib::ExitCode {
     main_loop.run();
 
     glib::ExitCode::SUCCESS
+}
+
+/// Remember the settings file the lock screens this process starts must read.
+///
+/// `--lock` and `--watch` start `hasp --lock-now` as another process, and that
+/// process derives the default settings path from the environment exactly as
+/// this one did; a path the user named with `--config` has to be handed over,
+/// or the lock would read a different file than the one the user checked.
+pub fn use_config(path: PathBuf) {
+    let _ = SETTINGS_PATH.set(path);
+}
+
+fn settings_path() -> Option<PathBuf> {
+    SETTINGS_PATH.get().cloned()
 }
 
 /// Starts one detached lock screen unless the previous one is still running.
@@ -283,6 +302,13 @@ fn spawn_lock_screen_with(ready_file: Option<&PathBuf>, software_renderer: bool)
         let mut command = Command::new(executable);
 
         command.arg("--lock-now");
+
+        // The settings path is the one this process was given; without it the
+        // lock screen would read the default file, which may not be the one
+        // already checked with `--print-settings`.
+        if let Some(path) = settings_path() {
+            command.arg("--config").arg(path);
+        }
 
         if let Some(path) = ready_file {
             command.env("HASP_LOCK_READY_FILE", path);
@@ -747,16 +773,19 @@ pub fn blocker() -> Option<String> {
 }
 
 /// Runs the lock screen until a password is accepted.
-pub fn run() -> glib::ExitCode {
-    // Read the Scheme theme before GTK starts: a configuration error belongs
-    // in the log, not in a half-styled lock screen nobody can dismiss.
-    let theme = theme::load().unwrap_or_else(|error| {
-        log(&format!("{error}; using the built-in theme"));
+///
+/// The settings are read before this is called: a settings file that cannot be
+/// read belongs in the log, not in a half-styled lock screen nobody can
+/// dismiss, and the caller hands the defaults in when that happens.
+pub fn run(settings: Settings) -> glib::ExitCode {
+    if !settings.loaded() {
+        log(&format!(
+            "drawing the default settings: {}",
+            settings.summary()
+        ));
+    }
 
-        Theme::default()
-    });
-
-    LOADED_THEME.with(|slot| *slot.borrow_mut() = Some(theme));
+    LOADED_THEME.with(|slot| *slot.borrow_mut() = Some(settings.theme));
 
     let application = gtk::Application::builder()
         .application_id("org.jointhefreeworld.hasp.lock")

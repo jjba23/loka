@@ -1,0 +1,72 @@
+#+title: Changelog and News 📰
+#+author: Josep Bigorra
+#+email: jjbigorra@gmail.com
+#+options: toc:nil
+
+All notable changes to hasp.  Changes are listed per release, and within each
+release under what was added, changed or fixed.
+
+This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioning]].
+
+*[Unreleased]
+
+** v0.3.0
+
+*** Added
+
+- *The lock screen's settings are its own Scheme file.*  =hasp= reads
+  =$XDG_CONFIG_HOME/hasp/settings.scm= (or =--config PATH=) with libguile, in
+  its own process, and needs no shell to evaluate a configuration for it.  A
+  file imports =(hasp config)=, calls =(hasp! #:message "…" #:background "…")=,
+  and only the options it names change.  An option the language does not know is
+  ignored rather than refused, =#f= means "unset", and a missing file means the
+  module's defaults.
+- *=--print-settings= prints the resolved settings*, one key per line, and needs
+  no display and takes no lock.  A settings file is now testable from a
+  terminal, and from a machine with no session:
+  =hasp --print-settings --config ./settings.scm=.
+- =tests/config.rs=, a =harness = false= test binary, because Guile is global
+  and thread-affine: a full settings file, a missing file (the defaults), a
+  broken file (an error, with the defaults still available), an unknown option,
+  an unset =#f= value, and a file written against =(hasp theme)= directly.
+
+*** Changed
+
+- *The user's configuration file is =settings.scm=, not =theme.scm=*; the module
+  it imports is =(hasp config)=, which is a named language over =(hasp theme)=
+  rather than a second copy of it.  The defaults still live in
+  =scheme/hasp/theme.scm=, and a file that names =(hasp theme)= and calls
+  =configure-lock!= is read the same way, so an existing file only needs the
+  import and the new name.
+- *A settings file is evaluated, not loaded.*  The source is read with libguile
+  directly instead of Scheme's =load=, which keeps a compiled copy per path in
+  =~/.cache/guile= and decides whether it is fresh from a one-second timestamp —
+  two saves in the same second could read yesterday's settings.
+- *A broken settings file never blocks a lock.*  The error is reported on
+  stderr (and in the lock log) and the lock screen comes up with the defaults: a
+  colour is never a reason to leave a session unlocked.
+- =--lock= and =--watch= hand a path given with =--config= on to the
+  =--lock-now= process they start, so both read the same file.  The lock log
+  names the file the settings were read from.
+- =--check= reports =settings:= where it used to report =theme:=, with the same
+  one-line shape: the file, the background, and the clock format and size.
+- =hasp::theme::scheme_paths=, =config_path=, =load= and =summary= moved to
+  =hasp::settings=, which owns the config path, the scheme directories and the
+  settings file.  =hasp::locker::run= now takes the resolved =Settings=, so the
+  file is read before the lock is presented rather than inside it.
+- =(hasp theme)'s =configure-lock!= accepts keys it does not know and ignores
+  them, so a newer settings language can carry an option an older installed
+  module has never heard of.
+
+*** Packaging
+
+- =default.nix=, =guix.scm= and =scripts/install.sh= install =scheme/hasp= to
+  =share/guile/site/3.0/hasp=, so =(hasp config)= is staged beside
+  =(hasp theme)=.  The release script checks for both files and reads a real
+  settings file with the staged binary before the tag.
+
+*** Verified
+
+- =cargo fmt --all=, =cargo clippy --all-targets --offline -- -D warnings=,
+  =cargo test --offline=, and a headless
+  =hasp --print-settings --config <file>= run.

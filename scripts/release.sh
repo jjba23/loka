@@ -126,6 +126,20 @@ verify() {
   [[ -x "$smoke_dir/dest/usr/bin/hasp" ]] || die "the staged binary is missing"
   [[ -f "$smoke_dir/dest/usr/share/guile/site/3.0/hasp/theme.scm" ]] ||
     die "the staged Scheme module is missing"
+  [[ -f "$smoke_dir/dest/usr/share/guile/site/3.0/hasp/config.scm" ]] ||
+    die "the staged Scheme settings language is missing"
+
+  # The staged settings language, read by the staged binary, with no display
+  # and no lock: the file's value has to come back out of the installed module.
+  settings_file="$smoke_dir/settings.scm"
+
+  printf '(use-modules (hasp config)) (hasp! #:background "#101820")\n' \
+    >"$settings_file"
+  HASP_SCHEME_DIR="$smoke_dir/dest/usr/share/guile/site/3.0" \
+    "$smoke_dir/dest/usr/bin/hasp" --print-settings --config="$settings_file" |
+    grep -q 'background: #101820' ||
+    die "the staged settings language could not be read"
+
   [[ -f "$smoke_dir/dest/usr/share/doc/hasp/pam/hasp-lock" ]] ||
     die "the staged PAM example is missing"
 
