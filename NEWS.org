@@ -10,6 +10,30 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.5.2 (2026-11-29)
+
+*** Verified
+
+- *Void Linux, built the way Void builds it.*  The container harness no longer
+  replays the template's steps: it bootstraps a void-packages checkout, drops
+  the template into =srcpkgs/=, runs =./xbps-src pkg=, and installs the package
+  the build produced with =xbps-install= from =hostdir/binpkgs=.  That is the
+  recipe a Void user gets, dependency names and staging path included.
+
+- *Debian, harder to pass.*  The .deb is installed with
+  =--no-install-recommends=, so a missing =Depends= now shows up as a binary
+  that cannot start rather than one a recommendation rescued; the package's file
+  list is checked for the binary, the Scheme modules, the documentation and the
+  licence; and =lintian --fail-on error= has to be quiet.
+
+*** Known limits
+
+- The Void image used for the run ships a =guile= that aborts before =main=
+  with no message, while the same guile 3.0.11 runs on Arch.  The harness asks
+  the interpreter first: if it does not start, the Scheme-dependent checks are
+  reported as skipped and only =--version= is required, so the run never claims
+  a check it did not make.
+
 ** v0.5.1 (2026-11-29)
 
 *** Fixed

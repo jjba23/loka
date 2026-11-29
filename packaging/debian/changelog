@@ -1,3 +1,14 @@
+loka (0.5.2-1) unstable; urgency=medium
+
+  * New upstream release: the harness now builds and installs the package on
+    Void Linux with xbps-src, and checks the Debian package harder.
+  * Void: a void-packages checkout, the template in srcpkgs/, ./xbps-src pkg,
+    then xbps-install from hostdir/binpkgs -- the build a Void user gets.
+  * Debian: the .deb is installed with --no-install-recommends, its file list is
+    checked, and lintian --fail-on error has to pass.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 16:00:00 +0100
+
 loka (0.5.1-1) unstable; urgency=medium
 
   * New upstream release: the packaging fixes the container runs turned up.
