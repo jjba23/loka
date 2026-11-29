@@ -20,7 +20,7 @@
 # checksum of the archive that would contain it, so it stays empty until the
 # release that ships this directory is tagged.
 pkgname=loka
-version=0.5.0
+version=0.5.1
 revision=1
 build_style=cargo
 hostmakedepends="pkg-config"

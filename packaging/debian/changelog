@@ -1,3 +1,15 @@
+loka (0.5.1-1) unstable; urgency=medium
+
+  * New upstream release: the packaging fixes the container runs turned up.
+  * The RPM recipes find their source directory on rpm 4.20 and later, name no
+    libraries themselves (rpm's ELF generator writes the soname requires), and
+    give the test phase the source tree's scheme/ directory.
+  * scripts/distro-build.sh passes --skipinteg to the Arch run once a release
+    has pinned a checksum, and keeps its cargo and rustup cache in the user
+    cache.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sun, 29 Nov 2026 15:00:00 +0100
+
 loka (0.4.0-1) unstable; urgency=medium
 
   * Initial packaging.  The package installs the lock screen, the (loka config)

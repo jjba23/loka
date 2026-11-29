@@ -16,7 +16,7 @@
 #
 
 Name:           loka
-Version:        0.5.0
+Version:        0.5.1
 Release:        0
 Summary:        Wayland lock screen and session authenticator in Rust and GNU Guile Scheme
 License:        MIT
@@ -104,6 +104,11 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/loka
 
 %changelog
+* Sun Nov 29 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.1
+- New upstream release: the packaging fixes the container runs turned up
+- Find the source directory on rpm 4.20 and later, and give %check the source
+  tree's scheme/ directory
+- Name no libraries here: rpm's ELF generator writes the soname requires
 * Sun Nov 29 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.4.0
 - Initial package: the lock screen, the (loka config) settings language and the
   (loka theme) module, staged by scripts/install.sh

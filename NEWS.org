@@ -10,6 +10,27 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.5.1 (2026-11-29)
+
+*** Fixed
+
+- *The RPM recipes build and install where they are meant to.*  =%build= finds
+  the source directory on rpm 4.20 and later, which extracts into a per-package
+  build directory, as well as on older rpms.  =%check= gives the tests the
+  source tree's =scheme/= directory rather than relying on how the test binary
+  was profiled.  And the spec names no libraries: rpm's ELF dependency
+  generator writes the soname requires, because the package that provides one is
+  =libgtk-4-1= on openSUSE and =gtk4= on Fedora, and a hand-written name is a
+  guess that stops a build.
+
+*** Verified
+
+- *The harness runs against a released tree.*  =scripts/distro-build.sh= hands
+  makepkg a tarball made from the working tree, which is not the archive a
+  pinned checksum names, so the Arch run passes =--skipinteg=; and the cargo
+  registry and the rustup toolchain now live in the user cache instead of in
+  every checkout's =dist/= directory.
+
 ** v0.5.0
 
 *** Security
