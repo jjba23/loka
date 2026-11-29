@@ -35,7 +35,7 @@ license="MIT"
 homepage="https://github.com/jjba23/loka"
 changelog="https://raw.githubusercontent.com/jjba23/loka/trunk/NEWS.org"
 distfiles="${homepage}/archive/refs/tags/v${version}.tar.gz"
-checksum=b770fd93bb1b30b57a1c74596611cc2738cc231b79e4a928d82b19bdfe762c56
+checksum=e91e49d2d7fb9b2e00cce461bbfe1de640362e0b617908bd191260ee34f5f62a
 
 do_install() {
 	# scripts/install.sh stages the binary, the (loka config) and (loka theme)
