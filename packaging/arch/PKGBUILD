@@ -28,6 +28,7 @@ makedepends=(
   'pkgconf'
   'rust'
   'xorg-server-xvfb'
+  'xorg-xauth'
 )
 
 # PAM is linked and the reviewed stack ships as documentation, not as

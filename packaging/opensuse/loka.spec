@@ -33,6 +33,7 @@ BuildRequires:  pkgconfig(pam)
 BuildRequires:  pkgconfig(wayland-client)
 BuildRequires:  rust
 BuildRequires:  xvfb
+BuildRequires:  xauth
 # The shared libraries are rpm's to name: its ELF dependency generator
 # writes the soname requires, and the package that provides one is called
 # libgtk-4-1 on openSUSE and gtk4 on Fedora.  The two here are the

@@ -262,11 +262,18 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libpam0g-dev xvfb dbus
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us        # -> ../loka_0.4.0-1_amd64.deb
+dpkg-buildpackage -b -uc -us        # -> ../loka_0.5.1-1_amd64.deb
 rm debian
 
-sudo apt install ../loka_0.4.0-1_amd64.deb
+sudo apt install ../loka_0.5.1-1_amd64.deb
 #+end_src
+
+Debian 13 (stable) ships gtk4-layer-shell 1.0.4, and loka calls the session-lock
+entry points that arrived in 1.2: the control file asks for
+=libgtk4-layer-shell-dev (>= 1.2)=, so the build belongs on testing or unstable
+where the library is 1.3.0, and =scripts/distro-build.sh= runs its Debian job on
+=debian:sid= for that reason.  On a stable release, build against a backported
+layer shell or leave the lock to another program.
 
 Two things the recipe deliberately does *not* do:
 
