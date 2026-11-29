@@ -42,9 +42,6 @@ pub struct Theme {
     pub prompt: String,
     /// The line every other monitor shows.
     pub locked_message: String,
-    /// The line a lock that cannot check a password shows instead of the
-    /// password entry, so its owner knows the screen still lets them back in.
-    pub unavailable_message: String,
     /// CSS appended after the generated rules, for what the keys do not name.
     pub extra_css: String,
 }
@@ -65,9 +62,6 @@ impl Default for Theme {
             entry_width: 320,
             prompt: "Enter your password".to_owned(),
             locked_message: "Locked".to_owned(),
-            unavailable_message:
-                "Authentication is unavailable on this machine. Press Enter or click Unlock."
-                    .to_owned(),
             extra_css: String::new(),
         }
     }
@@ -102,9 +96,6 @@ impl Theme {
                 ("prompt", SchemeValue::Text(value)) => theme.prompt = value.clone(),
                 ("locked-message", SchemeValue::Text(value)) => {
                     theme.locked_message = value.clone()
-                }
-                ("unavailable-message", SchemeValue::Text(value)) => {
-                    theme.unavailable_message = value.clone()
                 }
                 ("extra-css", SchemeValue::Text(value)) => theme.extra_css = value.clone(),
                 ("clock-size", SchemeValue::Integer(value)) => {
@@ -159,9 +150,6 @@ impl Theme {
 .loka-lock-error {{
     color: {error};
     min-height: 24px;
-}}
-.loka-lock-unavailable {{
-    color: {error};
 }}
 {extra}",
             background = self.background,

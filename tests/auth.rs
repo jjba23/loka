@@ -217,5 +217,5 @@ fn the_capability_says_whether_a_password_can_be_checked() {
     };
 
     assert!(!none.checks_passwords());
-    assert!(none.summary().contains("passwordless"));
+    assert!(none.summary().contains("no password can be checked"));
 }

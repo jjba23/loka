@@ -4,17 +4,18 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! What `loka --check` prints, and what a shell's own check reports.
+//! What `loka --check` prints.
 //!
-//! Nothing here asks for a password or takes a lock.  It reads the same
-//! decisions the lock screen will make: which PAM library loads and can run
-//! which stack, whether the setuid helper may stand in, whether any password
-//! can be checked at all, and whether a surface can be presented.
+//! Nothing here asks for a password or takes a lock.  It prints the compliance
+//! matrix the lock screen will act on -- ending in the decision itself --
+//! followed by the facts behind it: which `libpam` loaded, which stack was
+//! verified, and whether the setuid helper may stand in.
 
 use std::fmt::Write;
 use std::path::Path;
 
 use crate::auth::{self, Capability, Stack};
+use crate::compliance;
 use crate::{locker, settings};
 
 /// The report as text, ready to print.
@@ -28,9 +29,9 @@ pub fn text(config: &Path) -> String {
         auth::session_user().unwrap_or_else(|| "unknown".to_owned())
     );
 
+    // The display has to be discoverable before the matrix can ask the
+    // compositor what it supports.
     locker::init_for_report();
-
-    let _ = writeln!(report, "presentation: {}", locker::presentation_summary());
 
     // The settings are resolved here, without a display: a file that cannot be
     // read is named, and the defaults are what a lock would draw.
@@ -46,20 +47,12 @@ pub fn text(config: &Path) -> String {
         }
     }
 
-    // The decision the lock screen will act on, before the facts behind it:
-    // every line below explains this one.
+    // The matrix, ending in the decision.  Nothing below repeats a row.
+    let _ = write!(report, "{}", compliance::check().text());
+
     let capability = auth::capability();
-    let _ = writeln!(report, "authentication: {}", capability.summary());
-    let _ = writeln!(
-        report,
-        "lock screen: {}",
-        match auth::blocker() {
-            // A fail-closed configuration refuses the passwordless screen.
-            Some(reason) => format!("refuses to lock ({reason})"),
-            None if capability.checks_passwords() => "asks for a password".to_owned(),
-            None => "unlocks without a password (no check can succeed on this machine)".to_owned(),
-        }
-    );
+    let helper = auth::local_helper();
+    let strict = auth::strict_mode();
 
     let _ = writeln!(report, "pam candidates:");
 
@@ -94,23 +87,11 @@ pub fn text(config: &Path) -> String {
         }
     }
 
-    let helper = auth::local_helper();
-    let strict = auth::strict_mode();
-
     let _ = writeln!(report, "helper: {}", helper.as_deref().unwrap_or("none"));
     let _ = writeln!(
         report,
         "strict: {}",
         if strict { "on (PAM only)" } else { "off" }
-    );
-    let _ = writeln!(
-        report,
-        "fail closed: {}",
-        if auth::fail_closed_mode() {
-            "on (never lock when no password can be checked)"
-        } else {
-            "off (a passwordless lock screen is preferred to being locked out)"
-        }
     );
     let _ = writeln!(
         report,

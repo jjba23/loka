@@ -1,0 +1,214 @@
+#+title: loka's lock-screen compliance gate
+#+author: Josep Bigorra
+#+email: jjbigorra@gmail.com
+#+options: toc:nil
+
+loka does not cover a session it cannot unlock.  That single sentence is the
+security model, and this document is what makes it checkable: a small catalog
+of controls, the decision they feed, the tests that prove each one, and what to
+do when one fails.
+
+* The decision
+
+Before a surface exists -- before the compositor is asked for a session lock --
+=loka= evaluates the catalog against the machine it is running on.
+
+| Result | What happens |
+|--------+--------------|
+| Every required control passes | A lock may be taken.  The screen asks for the session password; nothing else opens it. |
+| Any required control fails | *No lock is taken.*  =loka --lock= (and logind, and an idle timer) log the failing controls and leave the session exactly as it was.  The command exits =0=: refusing to lock a machine that cannot do the job is not an error. |
+
+The asymmetry is deliberate.  A session left unlocked is a session the owner is
+still using; a session covered by a screen that cannot be dismissed is a
+support call, a forced reboot and, on an encrypted disk, a lost machine.  The
+gate therefore fails *open* -- and says so, loudly, on stderr and in
+=loka --compliance=.
+
+** The run-time half
+
+A preflight can be right when the lock starts and wrong a minute later: a
+credential store can go away, a PAM module can stop answering.  If two
+attempts in a row come back "authentication is unavailable", the answer does
+not depend on what was typed, so the lock *releases itself* and logs why.  It
+does not become a passwordless screen -- a screen a keystroke dismisses is not
+a lock -- and it does not keep the owner out.  This is LK-05 enforced a second
+time, at the only moment it can still be wrong.
+
+* Profiles
+
+=LOKA_LOCK_COMPLIANCE= selects how one control is read.  It never relaxes
+anything else.
+
+| Value | Profile | Effect |
+|-------+---------+--------|
+| unset, empty, or anything unrecognised | =standard= | Every control is required. |
+| =compat= or =compatibility= | =compat= | LK-04 (compositor enforcement) is *advisory*: the layer-shell overlay is accepted with a warning. |
+
+An unrecognised value is the stricter profile on purpose: a typo must never
+loosen a security gate.
+
+=LOKA_LOCK_STRICT=1= is still meaningful and orthogonal: it refuses the host's
+=unix_chkpwd= fallback, so a machine that only had that helper fails LK-05 and
+is not locked.  =LOKA_LOCK_FAIL_CLOSED=1= is obsolete; failing closed is now
+the only behaviour.
+
+* The control catalog
+
+Every control is one of two kinds:
+
+- *fact* -- read from the running machine.  These can fail, and their failure
+  is what the gate acts on.
+- *invariant* -- a property of the program.  It is re-run as a self-check at
+  report time, so the matrix says what the binary in front of you does, not
+  what its source once said.
+
+| ID    | control                       | kind      | standard | compat   |
+|-------+-------------------------------+-----------+----------+----------|
+| LK-01 | session identity              | fact      | required | required |
+| LK-02 | a display to cover            | fact      | required | required |
+| LK-03 | a lock surface path           | fact      | required | required |
+| LK-04 | compositor enforcement        | fact      | required | advisory |
+| LK-05 | a password can be checked     | fact      | required | required |
+| LK-06 | trustworthy auth config       | fact      | required | required |
+| LK-07 | private runtime directory     | fact      | required | required |
+| LK-08 | persistent attempt throttle   | fact      | required | required |
+| LK-09 | one attempt at a time         | invariant | required | required |
+| LK-10 | growing backoff               | invariant | required | required |
+| LK-11 | secret lifetime               | invariant | required | required |
+| LK-12 | unpresentable lock released   | invariant | required | required |
+| LK-13 | never lock out                | invariant | required | required |
+
+** What each control demands
+
+- *LK-01 session identity* -- the lock authenticates the process owner
+  (=geteuid=); an account name is never typed at the lock screen and never
+  chosen by it.
+- *LK-02 a display to cover* -- there is a display.  A lock with no surface is
+  not a lock.
+- *LK-03 a lock surface path* -- the compositor offers something to draw the
+  lock on: =ext-session-lock-v1= or layer shell.  Neither means no lock.
+- *LK-04 compositor enforcement* -- the lock is the compositor's
+  (=ext-session-lock-v1=): nothing can be drawn above it and it survives the
+  locker.  A keyboard-grabbing layer-shell overlay is not that, so under
+  =standard= it is a failure; =compat= accepts it as a warning.
+- *LK-05 a password can be checked* -- a PAM stack this process verified, or
+  the host's trustable setuid =unix_chkpwd=.  Nothing that can check a password
+  means no lock.
+- *LK-06 trustworthy auth config* -- the PAM service file is root-owned and not
+  writable by group or others (an administrator's stack), or loka's private
+  service is an owner-only directory holding an owner-only regular file
+  (no symlinks), or the fallback helper is root-owned, setuid/setgid and not
+  writable by a peer.
+- *LK-07 private runtime directory* -- =XDG_RUNTIME_DIR= is absolute, a real
+  directory (not a symlink), owned by the session user, mode =0700=.
+- *LK-08 persistent attempt throttle* -- the failed-attempt file is in a
+  directory this user owns and no peer can write; the file itself, when it
+  exists, is a regular file this user owns, not a symlink.
+- *LK-09 one attempt at a time* -- the submission guard lives in
+  =loka::policy=, outside the widget, and refuses a second attempt while one is
+  in flight or the backoff runs.
+- *LK-10 growing backoff* -- one second doubling to a 30-second cap, saturating
+  instead of overflowing, and persisted across a restart.
+- *LK-11 secret lifetime* -- the password buffer is zeroed with a volatile
+  write as soon as the checking stack has seen it, and PAM's conversation
+  responses are wiped before they are freed.
+- *LK-12 unpresentable lock released* -- a compositor lock that never gets a
+  surface is released after two seconds (=EXIT_NO_SURFACE=, =75=), and a locker
+  that dies behind a surface is replaced, up to three times.
+- *LK-13 never lock out* -- the gate's own self-check: a required failure skips
+  the lock, and a passing machine is allowed one.
+
+* The test matrix
+
+Every control names the tests that prove it (=Control::proofs= in
+=src/compliance.rs=), and a test fails when a name here, a name there, or a
+test function itself goes missing.
+
+| ID    | test | what it proves |
+|-------+------+----------------|
+| LK-01 | =lk01_a_missing_session_user_is_refused= | No user, or a name with whitespace, is a refusal. |
+| LK-02 | =lk02_a_lock_with_no_display_is_refused= | No display means no lock. |
+| LK-03 | =lk03_a_compositor_with_no_lock_surface_is_refused= | Neither protocol is fatal in both profiles. |
+| LK-04 | =lk04_the_layer_shell_overlay_is_refused_by_default= | The overlay fails LK-04 under =standard=. |
+| LK-04 | =lk04_the_compat_profile_accepts_the_overlay_with_a_warning= | =compat= warns instead of failing, and nothing else relaxes. |
+| LK-05 | =lk05_a_machine_that_cannot_check_a_password_is_never_locked= | No password check means no lock, in both profiles. |
+| LK-06 | =lk06_a_world_writable_pam_service_is_refused= | Group/other-writable service files are refused; =0644= passes. |
+| LK-06 | =lk06_a_private_service_a_peer_can_write_is_refused= | A private PAM directory others can read or write is refused. |
+| LK-06 | =lk06_a_service_file_not_owned_by_root_is_refused= | A service file owned by a user is not an administrator's policy. |
+| LK-06 | =lk06_a_symlinked_private_service_is_refused= | A symlinked service cannot redirect the password check. |
+| LK-07 | =lk07_a_lax_runtime_directory_is_refused= | Unset, relative or =0755= runtime directories are refused. |
+| LK-07 | =lk07_an_owner_only_runtime_directory_passes= | =0700= passes, and a symlinked directory does not. |
+| LK-08 | =lk08_a_symlinked_attempt_log_is_refused= | A symlinked count and a public state directory are refused. |
+| LK-08 | =lk08_an_attempt_log_in_a_private_directory_passes= | A private directory, or one the lock will create, passes. |
+| LK-09 | =lk09_one_attempt_at_a_time_is_enforced= | The guard refuses a second attempt in flight or during backoff. |
+| LK-10 | =lk10_the_backoff_doubles_to_its_cap= | The delay doubles to the cap and saturates. |
+| LK-11 | =lk11_a_password_is_wiped= | The buffer is zeroed by =auth::wipe=. |
+| LK-12 | =lk12_an_unpresentable_lock_is_released= | A surfaceless lock is released; a dead locker is replaced. |
+| LK-13 | =lk13_a_non_compliant_machine_is_never_locked= | Every failure yields =Skip=; the reference machine yields =Lock=. |
+| all   | =every_control_has_a_proving_test_in_the_matrix= | Every control names tests that exist in =tests/compliance.rs=. |
+| all   | =the_documentation_matches_the_catalog= | Every control, title and test named here exists in the code. |
+
+Run them with:
+
+#+begin_src sh
+cargo test --test compliance
+# or, which also runs the settings and theme tests that need the Scheme path
+LOKA_SCHEME_DIR=scheme cargo test --all-targets
+#+end_src
+
+* What to do when a control fails
+
+=loka --compliance= prints the failing control and the detail that made it
+fail.  The fixes, by control:
+
+- *LK-01* -- run loka as the session owner; a process whose effective user has
+  no passwd entry cannot authenticate anyone.
+- *LK-02 / LK-03* -- lock the session from inside the graphical session, not
+  from a TTY or over SSH.  With =ext-session-lock-v1= absent, the compositor
+  cannot enforce a lock.
+- *LK-04* -- use a compositor that implements =ext-session-lock-v1= (sway,
+  niri, Hyprland, river, labwc and others do).  If you accept the weaker
+  overlay, set =LOKA_LOCK_COMPLIANCE=compat= and read the warning.
+- *LK-05* -- install PAM for the session's distribution (or make the host's
+  setuid =unix_chkpwd= reachable), and check =loka --check= for the reason the
+  stack was refused.  =loka --test-auth= checks one password in a terminal.
+- *LK-06* -- restore the shipped permissions: =0644= for
+  =/etc/pam.d/loka-lock=, =0700= directories and =0600= files under
+  =$XDG_RUNTIME_DIR/loka/pam.d=, and a root-owned setuid =unix_chkpwd=.
+- *LK-07* -- =chmod 700 "$XDG_RUNTIME_DIR"=, and make sure it is the session's
+  own directory, not a shared path.
+- *LK-08* -- remove a stray symlink at =$XDG_RUNTIME_DIR/loka/lock-failures= and
+  keep =$XDG_RUNTIME_DIR/loka/= private (it is created =0700=).
+- *LK-09 to LK-12* -- these are program invariants.  A failure is a bug in loka,
+  not a misconfiguration: the report says which one, and a bug report with
+  =loka --check= output is enough.
+- *LK-13* -- a failure means the gate itself is broken; do not set
+  =LOKA_LOCK_COMPLIANCE= to work around it.
+
+* What compliance does not claim
+
+- It does not protect a session from someone who already has the owner's
+  credentials, the owner's unlocked terminal, or physical access with a
+  debugger.  It protects the session from *being covered* by something that
+  cannot be opened.
+- It does not make X11 safe.  loka is a Wayland program; there is no X11 path.
+- It does not audit a compositor's implementation of =ext-session-lock-v1=; it
+  checks that the protocol exists and that the lock is taken through it.
+- A compromised compositor can do anything a compositor can do.  The protocol
+  is what keeps other *clients* out, not the compositor itself.
+- The layer-shell overlay under =compat= is exactly what it says: a
+  compatibility overlay with an exclusive keyboard grab.  It is a warning, not
+  a claim of enforcement.
+
+* Where the code lives
+
+- =src/compliance.rs= -- the catalog ([Control]), the pure evaluation
+  ([loka::compliance::evaluate]), the live facts behind
+  [loka::compliance::check], and the decision
+  ([loka::compliance::Report::is_compliant]).
+- =src/locker.rs= -- the gate is the first thing =activate= asks
+  ([loka::locker::blocker]); nothing builds a surface before it passes.
+- =src/policy.rs= -- the retry and submission rules LK-09 and LK-10 re-check.
+- =src/report.rs= -- =loka --check= embeds the matrix;
+  =loka --compliance= prints it alone with an exit status.
+- =tests/compliance.rs= -- the matrix above.

@@ -33,10 +33,9 @@
 //! [`Capability::Pam`].  Otherwise the host's setuid `unix_chkpwd` is asked
 //! directly — the same credential check `pam_unix` makes, through the one
 //! helper every distribution installs for exactly this purpose — and when even
-//! that is unavailable the lock screen presents itself with no password at all
-//! rather than trapping its owner behind a check that can never succeed.  That
-//! last case is [`Capability::NoPassword`]; `LOKA_LOCK_FAIL_CLOSED` (or
-//! `LOKA_LOCK_STRICT`) makes such a machine refuse to lock instead.
+//! that is unavailable the machine cannot be locked: [`Capability::NoPassword`]
+//! is a required control failing, and [`crate::compliance`] refuses the lock
+//! rather than trap the owner behind a check that can never succeed.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
@@ -144,10 +143,10 @@ pub enum Stack {
 /// covered.
 ///
 /// This is the whole decision the lock screen acts on: with [`Capability::Pam`]
-/// or [`Capability::Helper`] it shows a password, and with
-/// [`Capability::NoPassword`] it unlocks without one.  It is computed once per
-/// process by [`capability`], so the screen, `--check` and the report cannot
-/// disagree about what this machine can do.
+/// or [`Capability::Helper`] it can ask for a password, and with
+/// [`Capability::NoPassword`] there is no lock to take.  It is computed once per
+/// process by [`capability`], so the screen, `--check` and the compliance gate
+/// cannot disagree about what this machine can do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capability {
     /// A PAM stack this process verified it can run, in a library it loaded.
@@ -160,7 +159,7 @@ pub enum Capability {
     /// The host's setuid helper, when no PAM stack on this machine could check
     /// a password.
     Helper { helper: String },
-    /// Nothing can check a password: the lock must unlock without one.
+    /// Nothing can check a password: the session must not be locked.
     NoPassword { reason: String },
 }
 
@@ -184,7 +183,7 @@ impl Capability {
             Self::Helper { helper } => format!(
                 "password (the host's {helper}; no PAM stack on this machine could check one)"
             ),
-            Self::NoPassword { reason } => format!("passwordless ({reason})"),
+            Self::NoPassword { reason } => format!("no password can be checked ({reason})"),
         }
     }
 }
@@ -1013,38 +1012,11 @@ fn run_probe() -> Probing {
     }
 }
 
-/// Why this machine cannot check a password, or `None` when it can, or when a
-/// passwordless lock is what it should do instead.
-///
-/// Only a fail-closed configuration refuses to lock: everything else locks,
-/// because a session its owner cannot get back into is worse than a screen
-/// that unlocks without a password.
-pub fn blocker() -> Option<String> {
-    match capability() {
-        Capability::NoPassword { reason } if refuse_without_auth() => Some(format!(
-            "{reason}; LOKA_LOCK_FAIL_CLOSED refuses a lock with no password to check"
-        )),
-        _ => None,
-    }
-}
-
-/// TRUE when `LOKA_LOCK_STRICT` or `LOKA_LOCK_FAIL_CLOSED` asks for a
-/// fail-closed lock screen: PAM or nothing, never the host's helper and never a
-/// passwordless screen.
-pub fn refuse_without_auth() -> bool {
-    strict_mode() || fail_closed_mode()
-}
-
-/// TRUE when `LOKA_LOCK_STRICT` asks for a fail-closed lock screen: PAM or
-/// nothing, never the host's helper.
+/// TRUE when `LOKA_LOCK_STRICT` asks for PAM or nothing: never the host's
+/// `unix_chkpwd` fallback.  A machine left without a password check is not
+/// locked, which is the same rule the compliance gate applies.
 pub fn strict_mode() -> bool {
     strict_from_value(std::env::var("LOKA_LOCK_STRICT").ok().as_deref())
-}
-
-/// TRUE when `LOKA_LOCK_FAIL_CLOSED` refuses the passwordless lock screen that
-/// a machine with no usable password check would otherwise present.
-pub fn fail_closed_mode() -> bool {
-    strict_from_value(std::env::var("LOKA_LOCK_FAIL_CLOSED").ok().as_deref())
 }
 
 /// The documented spellings of the lock's boolean switches.
@@ -1107,6 +1079,11 @@ fn stack_file(stack: &Stack) -> Option<PathBuf> {
         Stack::Private(directory) => Some(directory.join("loka-lock")),
         Stack::LocalFallback => None,
     }
+}
+
+/// The PAM service file the planned stack would read, for the compliance gate.
+pub fn stack_file_path() -> Option<PathBuf> {
+    stack_file(planned_stack())
 }
 
 /// Confirms that `pam` can run `stack` and that the stack can really check a
@@ -1606,8 +1583,8 @@ pub fn authenticate(password: &mut [u8]) -> AuthOutcome {
             None => AuthOutcome::Unavailable,
         },
         Capability::Helper { .. } => local_verify(password),
-        // A passwordless screen never asks; an attempt that arrives anyway is
-        // not something this machine can answer.
+        // A machine that cannot check a password is never locked; an attempt
+        // that arrives anyway is not something this machine can answer.
         Capability::NoPassword { .. } => AuthOutcome::Unavailable,
     }
 }
@@ -1788,7 +1765,9 @@ fn installed_helper() -> Option<&'static str> {
         .find(|path| helper_trustworthy(Path::new(path)))
 }
 
-fn helper_trustworthy(path: &Path) -> bool {
+/// The trust rule for a password helper: absolute, a regular file, owned by
+/// root, setuid or setgid, and writable by no group or other user.
+pub fn helper_trustworthy(path: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }

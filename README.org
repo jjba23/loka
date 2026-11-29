@@ -66,11 +66,12 @@ changed.
   =ext-session-lock-v1= loka asks for a session lock and the compositor draws
   the lock windows.  Nothing can be placed above them, and the session stays
   locked even if loka is killed.
-- *A fallback for compositors that lack the protocol.*  A Wayland compositor
-  without =ext-session-lock-v1= gets one overlay layer surface per output, with
-  the keyboard grabbed exclusively on the primary output.  It is honest about
-  what that is: a compatibility overlay, not compositor enforcement.  (X11 has
-  no path at all, and =loka --check= says so.)
+- *A fallback only when asked for.*  A Wayland compositor without
+  =ext-session-lock-v1= gets no lock at all by default: a keyboard-grabbing
+  layer-shell overlay is not compositor enforcement, so it is a compliance
+  failure, not a lock.  ~LOKA_LOCK_COMPLIANCE=compat~ accepts the overlay as an
+  advisory control, with a warning in =loka --compliance=.  (X11 has no path at
+  all.)
 - *The lock is its own process.*  A keybinding, logind, or a shell's idle timer
   starts =loka --lock=, which starts the lock screen and returns.  The surface
   never belongs to the program that was running a moment ago.
@@ -102,19 +103,25 @@ changed.
   stack accepted it, refused it, or could not check it at all — the command to
   reach for when a lock screen will not take a password you know is right.
 
-** Fails closed, and never traps its owner
+** Compliant, or not locked at all
 
+- *A gate, not a wish.*  Before a surface exists, thirteen controls are
+  evaluated ([[file:docs/compliance.org][the catalog and its test matrix]]): a display, a lock surface, a
+  password something can really check, private PAM and runtime state, the retry
+  policy, the wipe, the release of a lock that cannot present.  Every required
+  control has to pass.
 - *Closed by default:* no username field, one attempt at a time on a worker
   thread, the password wiped as soon as PAM has seen it, a doubling delay after
   each refusal (one second up to a 30-second cap), no close button, no
   click-outside that ends the lock, and no command-line or D-Bus unlock path.
-- *Open when honesty demands it:* when nothing on the machine can check a
-  password, the lock screen says so and unlocks on Enter, space, Escape or a
-  click instead of asking for one.  A password screen whose attempts keep coming
-  back "authentication is unavailable" becomes that screen after two attempts.
-- *For sites that disagree:* ~LOKA_LOCK_STRICT=1~ refuses the =unix_chkpwd=
-  fallback, and ~LOKA_LOCK_FAIL_CLOSED=1~ refuses to lock at all when no
-  password can be checked.
+- *Never a passwordless lock screen.*  A screen a keystroke dismisses is not a
+  lock.  If nothing can check the password, or two attempts in a row come back
+  "authentication is unavailable", loka does *not* cover the session: it logs
+  why and leaves it as it was.  A session left unlocked is recoverable; being
+  locked out is not.
+- *For sites that want less:* ~LOKA_LOCK_STRICT=1~ still refuses the
+  =unix_chkpwd= fallback.  ~LOKA_LOCK_FAIL_CLOSED=1~ is redundant now: failing
+  closed is the only behaviour.
 
 ** Follows logind
 
@@ -153,9 +160,22 @@ Optional, but useful: =xvfb-run= if you want to run the test suite or
 #+begin_tip
 The [[file:manifest.scm][Guix manifest]] and [[file:default.nix][Nix expression]] in this
 repository are a working, versioned list of exactly these inputs.  On Arch,
-=# pacman -S --needed base-devel gtk4 gtk4-layer-shell guile pkgconf pam= gets
-you the same set; elsewhere, use your distribution's development packages for
-those five names.
+Debian, Ubuntu and Void the same set is one command:
+
+#+begin_src sh
+# Arch
+sudo pacman -S --needed base-devel gtk4 gtk4-layer-shell guile pkgconf pam
+
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config libgtk-4-dev \
+                 libgtk4-layer-shell-dev guile-3.0-dev libpam0g-dev
+
+# Void Linux
+sudo xbps-install gtk4-devel gtk4-layer-shell-devel guile-devel \
+                 linux-pam-devel pkg-config rust
+#+end_src
+
+Elsewhere, use your distribution's development packages for those five names.
 #+end_tip
 
 * Installation
@@ -194,7 +214,8 @@ The installer builds the binary and stages:
 - =<prefix>/share/licenses/loka/LICENSE=
 
 It accepts =--destdir= for a distribution recipe, =--no-build= when a package
-build already produced the binary, and =--debug= to install the debug profile.
+build already produced the binary, =--binary PATH= to install a binary built
+somewhere else, and =--debug= to install the debug profile.
 
 #+begin_warning
 Review [[file:packaging/pam/loka-lock][the PAM example]] before installing it as
@@ -227,16 +248,157 @@ instead:
 guix shell -m manifest.scm
 #+end_src
 
+** Debian and Ubuntu
+
+=packaging/debian= is a debhelper source package.  It stages the same tree the
+Guix and Nix recipes install — the binary, =(loka config)=, =(loka theme)=, the
+reviewed PAM stack as documentation, the README, the NEWS and the licence.  dpkg
+expects its rules in =./debian=, so the build links that directory into the root
+for as long as it takes:
+
+#+begin_src sh
+sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
+                 libgtk4-layer-shell-dev guile-3.0-dev libwayland-dev \
+                 libpam0g-dev xvfb dbus
+
+ln -s packaging/debian debian
+dpkg-buildpackage -b -uc -us        # -> ../loka_0.4.0-1_amd64.deb
+rm debian
+
+sudo apt install ../loka_0.4.0-1_amd64.deb
+#+end_src
+
+Two things the recipe deliberately does *not* do:
+
+- *It does not install =/etc/pam.d/loka-lock.*  The reviewed stack lands at
+  =/usr/share/doc/loka/pam/loka-lock= for an administrator to read first, which
+  is the same rule [[*Installing the reviewed policy][Installing the reviewed
+  policy]] states.  Without that file loka borrows a session stack, writes a
+  private =pam_unix= service, or falls back to =unix_chkpwd=.
+- *It does not decide that a lock screen must run.*  Nothing in the package
+  starts loka; your compositor's idle hook or a session script does.
+
+The build caveats are the usual two: the crate needs Rust 1.92 (edition 2024),
+and =cargo build= wants the crates.io registry, which a hermetic builder reaches
+only after =cargo vendor= and a =.cargo/config.toml= source replacement (then add
+=--offline= to the cargo commands in =packaging/debian/rules=).  The tests run
+under =xvfb-run= with GTK's test accessibility backend, because a lock surface
+cannot be built without a display even when nothing is shown.
+
+** Void Linux
+
+=packaging/voidlinux/template= is the =xbps-src= recipe.  Void has no systemd,
+and loka does not need one: it asks the compositor for
+=ext-session-lock-v1= (accepting a layer surface only with
+=LOKA_LOCK_COMPLIANCE=compat=), and verifies the password through PAM.  The logind interface it follows for "lock when the session is told
+to" is served by =elogind= on Void under the same bus name; without elogind loka
+still locks and still unlocks, and only the session-triggered path goes quiet.
+
+#+begin_src sh
+cp packaging/voidlinux/template ~/void-packages/srcpkgs/loka/template
+cd ~/void-packages
+xgensum -i loka             # writes the checksum of the release tarball
+./xbps-src pkg loka
+xi -f loka                  # as root
+#+end_src
+
+The recipe depends on =linux-pam= and ships the same reviewed stack as
+documentation at =/usr/share/doc/loka/pam/loka-lock=.  Read it and install it as
+=/etc/pam.d/loka-lock= yourself, or leave it and let loka borrow a session
+stack.
+
+** Arch Linux
+
+=packaging/arch/PKGBUILD= builds the same tree with the same installer.  Copy it
+to a scratch directory first: =makepkg= writes =src/=, =pkg/= and the package
+beside the PKGBUILD.
+
+#+begin_src sh
+mkdir -p /tmp/loka-arch && cp packaging/arch/PKGBUILD /tmp/loka-arch/
+cd /tmp/loka-arch
+updpkgsums          # fills the checksum of the release tarball
+makepkg -si         # build, then install with pacman
+#+end_src
+
+=pam= is a dependency because the binary links it; =xorg-server-xvfb= is a
+make-only dependency, for the tests.  The reviewed stack lands at
+=/usr/share/doc/loka/pam/loka-lock= and is *not* installed as
+=/etc/pam.d/loka-lock= — the same rule the Debian and Void recipes follow.
+
+** openSUSE and Fedora (an RPM)
+
+=packaging/opensuse/loka.spec= is a plain RPM spec, with the rpmlint filters and
+the OBS =_service= beside it.  Locally, =rpmbuild= wants the archive in its own
+source directory:
+
+#+begin_src sh
+topdir=$(mktemp -d)
+mkdir -p "$topdir/SOURCES"
+git archive --format=tar.gz --prefix=loka-0.4.0/ \
+    -o "$topdir/SOURCES/loka-0.4.0.tar.gz" HEAD
+rpmbuild -bb --define "_topdir $topdir" packaging/opensuse/loka.spec
+#+end_src
+
+On the [[https://build.opensuse.org][Open Build Service]] the =_service= does
+that step from the =trunk= tag, so nothing has to be packed by hand.  The spec
+is portable to Fedora — the build requirements are all =pkgconfig(...)= names —
+and it needs =xvfb= at build time for the same reason the Debian recipe does: a
+lock surface cannot be constructed without a display, even when nothing is ever
+shown.
+
+An OBS build has no network, so a build that would fetch crates.io vendors the
+registry first (the =cargo_vendor= service) and adds =--offline=.
+
+** Testing the packages on each distribution
+
+=scripts/distro-build.sh= builds every recipe in its own distribution, in a
+container, and installs the result the way that distribution installs one:
+
+#+begin_src sh
+scripts/distro-build.sh --list                 # debian ubuntu fedora opensuse arch void
+scripts/distro-build.sh                        # all six, one after another
+scripts/distro-build.sh --distro arch --distro debian
+#+end_src
+
+It needs =podman= or =docker= and nothing else: the toolchain, the build inputs
+and the runtime libraries are installed inside the image.  A run copies the
+working tree in -- not the tag -- so what is tested is what is about to be
+committed, and then:
+
+| Distribution    | What the run does                                                            |
+|-----------------+------------------------------------------------------------------------------|
+| Debian, Ubuntu  | =dpkg-buildpackage= from =packaging/debian=, then =apt install= of the result |
+| Fedora, openSUSE | =rpmbuild -bb= of =packaging/opensuse/loka.spec=, then the distro's install  |
+| Arch            | =makepkg= of =packaging/arch/PKGBUILD= as an unprivileged user, then =pacman -U= |
+| Void            | the template's own build and install steps, with the packages it declares    |
+
+The last step is always the same: the installed =loka= answers its headless
+checks -- =--version= and =--print-settings= -- with no display
+and no compositor, which fails if the package did not carry its Scheme modules.
+Scheme modules.  Everything a run keeps is under =dist/containers/<distro>/=:
+the script that ran (=run.sh=), its log (=build.log=) and the package it built
+(=artifacts/=).
+
+#+begin_note
+Void is the one replay rather than a real =xbps-src= run: that needs a
+void-packages checkout of a gigabyte and a half, and a template gets the
+dependency names and the staging path wrong far more often than anything else.
+The run installs exactly the packages the template's =depends= names, so a wrong
+name fails here.
+#+end_note
+
+The recipe's own test phase runs the suite under =xvfb=, so the run needs no compositor, and the reviewed PAM stack is installed as documentation: the smoke check reads a settings file, never a password.
+
 ** Check the install
 
 #+begin_src sh
 loka --check
 #+end_src
 
-That prints the settings it found, the presentation path this compositor
-offers, the PAM library and stack it verified, the helper, and whether the lock
-will ask for a password at all — then exits without locking anything.  It is
-the first thing to run on a new machine.
+That prints the compliance matrix, the settings it found, the PAM library and
+stack it verified, and the helper — then exits without locking anything.
+=loka --compliance= prints the matrix alone and exits =1= when a lock would be
+refused.  It is the first thing to run on a new machine.
 
 * Quick start
 
@@ -245,6 +407,7 @@ Under a minute, from a fresh clone:
 #+begin_src sh
 cargo build --release
 ./target/release/loka --print-settings   # the defaults, one key per line
+./target/release/loka --compliance       # the security matrix; 1 means "no lock"
 ./target/release/loka --lock             # cover this session
 #+end_src
 
@@ -312,6 +475,7 @@ leading dashes (=loka check= is =loka --check=).
 | =loka --watch= | Follow logind and lock on =Lock=, =PrepareForSleep(true)= and the session's =Active=false=.  Runs until killed. |
 | =loka --config PATH= | Read the settings file at =PATH= instead of the default.  Also spelled ~--config=PATH~. |
 | =loka --check= | Print how this machine would lock and authenticate, then exit.  Never asks for a password. |
+| =loka --compliance= | Print the security compliance matrix, then exit =0= when a lock may be taken and =1= when it may not. |
 | =loka --print-settings= | Print the settings a lock screen would use, then exit.  No display, no lock. |
 | =loka --test-auth= | Type a password here and print which stack checked it. |
 | =loka --version=, =-v= | Print the version. |
@@ -323,10 +487,13 @@ Exit status follows the usual conventions: =0= for success, =1= for a failure
 the compositor lock has already been released by then, so a supervisor may try
 again.
 
-** The three diagnostics, and when to use them
+** The four diagnostics, and when to use them
 
 - =loka --check= — "can this machine lock, and can it check a password?"
-  Presentation, library, stack, modules, helper, strict/fail-closed switches.
+  The compliance matrix, then the library, stack, modules and helper behind it.
+- =loka --compliance= — "would a lock be taken, and if not, which control
+  failed?"  The same matrix alone, the remediation for each control in
+  [[file:docs/compliance.org][docs/compliance.org]], and an exit status a script can read.
 - =loka --print-settings= — "what will the lock screen actually look like?"
   Every resolved key on its own line, read with libguile, without a display and
   without taking a lock.  Point =--config= at a file to test it from a terminal.
@@ -367,7 +534,6 @@ A file imports the settings language and names only what it wants to change:
        #:panel-radius 24
        #:panel-padding 40
        #:entry-width 420
-       #:unavailable-message "This machine cannot check a password. Press Enter to unlock."
        #:extra-css ".loka-lock-clock { letter-spacing: 2px; }")
 #+end_src
 
@@ -377,7 +543,6 @@ A file imports the settings language and names only what it wants to change:
 |-----------------------------+---------------------+-------------------------------------------------------|
 | =#:message= | ="Locked"= | The line a monitor other than the primary one shows.  =#:locked-message= is the theme module's spelling of the same key and still works. |
 | =#:prompt= | ="Enter your password"= | The line above the password entry on the primary monitor. |
-| =#:unavailable-message= | ="Authentication is unavailable on this machine. Press Enter or click Unlock."= | What a lock that cannot check a password says instead of asking for one. |
 | =#:background= | ="#0c0e12"= | The colour behind every monitor's surface. |
 | =#:panel= | ="#181b22"= | The colour of the centred panel. |
 | =#:foreground= | ="#eef1f7"= | Clock, date, prompt and message colour. |
@@ -395,10 +560,15 @@ Sizes are clamped to those ranges before they reach GTK, so a stray =900= is a
 large clock, not a broken lock screen.
 
 Those are the settings loka really has: they are the theme it draws with.  There
-is deliberately no key for the PAM service or the strict/fail-closed switches —
-the stack is chosen and verified by =loka --check=, and the environment
-variables below still own that decision, because a lock screen must not be
-talked out of a password by the file it is drawing from.
+is deliberately no key for the PAM service or the strict switch — the stack is
+chosen and verified by =loka --check=, and the environment variables below still
+own that decision, because a lock screen must not be talked out of a password by
+the file it is drawing from.
+
+=#:unavailable-message= was removed with the passwordless lock screen.  There is
+no screen left that asks for a keystroke instead of a password, so a file that
+still names the key loads and the option is ignored, exactly like any other
+unknown option.
 
 ** Styling past the keys
 
@@ -409,8 +579,7 @@ widgets carry stable classes you can target:
 - =.loka-lock-background= — the full-surface colour behind everything
 - =.loka-lock-panel= — the centred panel
 - =.loka-lock-clock=, =.loka-lock-date=, =.loka-lock-message=
-- =.loka-lock-error= — refusals; =.loka-lock-unavailable= — the
-  "this machine cannot check a password" line
+- =.loka-lock-error= — refusals, and the "authentication is unavailable" line
 - =.loka-lock-unlock= — the Unlock button
 
 For example:
@@ -490,8 +659,9 @@ timestamp.  Save your settings and lock: they apply.
 | =LOKA_BIN= | The =loka= binary =--lock= and =--watch= should start.  Without it, a sibling =loka= or =$PATH= is used. |
 | =LOKA_SCHEME_DIR= | Root of the =(loka config)= and =(loka theme)= modules, for development and staged installs. |
 | =LOKA_PAM_LIB= | The =libpam= to load, by absolute path.  Reported even when it does not load: a typo here is a configuration error. |
-| =LOKA_LOCK_STRICT= | =1=, =true=, =yes= or =on=: PAM or nothing, never =unix_chkpwd=. |
-| =LOKA_LOCK_FAIL_CLOSED= | =1=, =true=, =yes= or =on=: refuse to lock at all when no password can be checked, instead of presenting a lock that unlocks without one. |
+| =LOKA_LOCK_STRICT= | =1=, =true=, =yes= or =on=: PAM or nothing, never =unix_chkpwd=.  A machine left with no password check is not locked. |
+| =LOKA_LOCK_COMPLIANCE= | =compat= (or =compatibility=) accepts the layer-shell overlay when the compositor has no =ext-session-lock-v1=, as an advisory control.  Any other value, or none, is =standard=. |
+| =LOKA_LOCK_FAIL_CLOSED= | Obsolete: a machine that fails a required control is never locked, so setting it changes nothing. |
 | =LOKA_LOCK_STATE_FILE= | Where the failed-attempt count is kept. |
 | =LOKA_LOCK_READY_FILE= | Internal: written once a surface is actually on screen. |
 | =LOKA_LOCK_LIVE_FILE= | Internal: the marker a shell's supervisor uses to restart a locker that died without unlocking. |
@@ -513,8 +683,8 @@ The stack is chosen once, before the screen is covered:
    symlinks, every component owned by the session user);
 4. otherwise the host's setuid =unix_chkpwd=, if one is installed and
    trustworthy and =LOKA_LOCK_STRICT= is off;
-5. otherwise nothing, and the lock screen unlocks without a password (or
-   refuses to lock, with =LOKA_LOCK_FAIL_CLOSED=).
+5. otherwise nothing: the machine is not compliant, so no lock is taken and the
+   session is left as it is (=loka --compliance= names the control).
 
 Whichever of those wins has to be *verified*, because PAM can start a stack it
 cannot then run.  A stack is only accepted when
@@ -562,30 +732,32 @@ sudo install -Dm644 packaging/pam/loka-lock /etc/pam.d/loka-lock
 Read it first.  It is policy, not configuration: it decides what "authenticated"
 means on your machine, and it should match the distribution's own stack.
 
-* When no password can be checked
+* When the machine is not compliant
 
 A lock that nobody can open is a brick, not a lock.
 
-If the preflight finds nothing that can check this session's password, the lock
-screen still covers the session, still takes the compositor's lock, and explains
-the situation instead of asking for a password: Enter, space, Escape or the
-Unlock button ends it.  Nothing unlocks on its own, and nothing about the session
-lock changes.
+=loka= evaluates [[file:docs/compliance.org][thirteen controls]] before it asks the compositor for
+anything.  A display, a lock surface the compositor enforces, a password
+something can really check, a root-owned PAM service, a private
+=$XDG_RUNTIME_DIR=, a persisted attempt count, and seven invariants of the
+program itself.  If any required control fails, *no lock is taken*: the session
+is left exactly as it was, the failing controls are logged, and =loka --lock=
+exits =0=.  A session left unlocked is one the owner can still use.
 
-A password screen whose attempts keep coming back "authentication is
-unavailable" becomes that screen after two attempts: the answer does not depend
-on what was typed, so asking again would only keep the owner out.  The lock log
-says so, and the failure counter is cleared.
+The same rule applies while the screen is up.  Two attempts in a row that come
+back "authentication is unavailable" mean the answer no longer depends on what
+was typed, so the lock releases itself (and logs why) rather than becoming a
+screen a keystroke dismisses or a session nobody can open.
 
-~LOKA_LOCK_FAIL_CLOSED=1~ (or ~LOKA_LOCK_STRICT=1~) is for sites that would
-rather not lock at all than lock without a password: loka then refuses to cover
-the session and logs why.
+=loka --compliance= prints the matrix and exits =1= when a lock would be
+refused, so a installer, a CI job or a login hook can check a machine without
+taking a lock.  Each control's failure and its fix are listed in
+[[file:docs/compliance.org][docs/compliance.org]].
 
 #+begin_quote
-This is the difference between a lock screen and a hostage situation.  If your
-threat model prefers the hostage, both switches are one environment variable
-away — and =loka --check= always tells you which of the two machines you are
-sitting in front of.
+This is the difference between a lock screen and a hostage situation.  loka
+chooses the lock screen: it would rather leave your session open than cover it
+with something you cannot dismiss.
 #+end_quote
 
 * Security model
@@ -594,8 +766,13 @@ What loka guarantees, in one place:
 
 - *No unlock path but authentication.*  No D-Bus method, no command-line flag, no
   close button, no Escape while a password is being asked, no click-outside that
-  ends the lock.  The only ways out are a verified password, or the deliberate
-  passwordless screen described above.
+  ends the lock, and no passwordless screen.  The only ways out are a verified
+  password, the compositor ending the lock, or the lock releasing itself because
+  this machine provably cannot check one.
+- *Nothing is locked that cannot be opened.*  Thirteen controls -- the catalog in
+  [[file:docs/compliance.org][docs/compliance.org]] -- are evaluated before the first surface exists.  One
+  required failure means no lock and a logged reason, never a session covered by
+  a screen that cannot be dismissed.
 - *One attempt at a time.*  Submissions are refused while one is in flight or
   while the backoff is running, and the authoritative guard lives outside the
   widget.
@@ -653,7 +830,7 @@ because the lock must be a separate process.
 
 | Symptom | Try this |
 |-------------------------------------+---------------------------------------------|
-| Nothing happens when I lock | =loka --check= — the presentation line says whether this compositor can be covered at all |
+| Nothing happens when I lock | =loka --check= — the LK-03 and LK-04 rows say whether this compositor can be covered, and the =lock:= line says what the gate decided |
 | "Incorrect password" for a password I know is right | =loka --test-auth= — it names the stack and says whether it refused or could not check |
 | The lock screen says authentication is unavailable | =loka --check= — read the =loaded:=, =service:=, =helper:= lines and the probe notes |
 | My settings are ignored | =loka --print-settings --config PATH= — and remember a broken file is reported, then replaced by the defaults |
@@ -670,8 +847,9 @@ session was locked; taking the lock again".
 
 #+begin_src text
 src/auth.rs      PAM, the verified capability, the helper fallback, the per-user service
+src/compliance.rs the control catalog, its facts, and the lock/skip gate
 src/elf.rs       the DT_NEEDED entries of a library, so a store build can load a host one
-src/policy.rs    retry delay, submission and give-up policy, no UI
+src/policy.rs    retry delay, submission and unusable-auth policy, no UI
 src/locker.rs    session-lock and layer-shell surfaces, supervisor, logind triggers
 src/logind.rs    the D-Bus signals that ask for a lock
 src/settings.rs  --config, the scheme paths, and the settings file read into Theme
@@ -681,8 +859,14 @@ src/report.rs    --check
 scheme/loka/config.scm   the settings language a settings file imports
 scheme/loka/theme.scm    the defaults, and the alist both modules answer with
 packaging/pam/loka-lock   optional reviewed PAM stack (pam_faillock + pam_unix)
+packaging/debian/        the debhelper source package
+packaging/voidlinux/     the xbps-src template
+packaging/arch/          the PKGBUILD
+packaging/opensuse/      the RPM spec, its rpmlint filters and the OBS _service
+scripts/install.sh       the one staging path every recipe runs, PAM example included
 docs/loka-banner.svg     the project banner (docs/loka-banner.png for forges)
-tests/                   auth, config, locker, logind, theme
+docs/compliance.org      the compliance catalog, profiles and test matrix
+tests/                   auth, compliance, config, locker, logind, theme
 #+end_src
 
 Every module starts with a commentary block explaining the decision it owns.
@@ -744,9 +928,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 #+end_src
 
-- The suite needs no display: the surface logic is factored into pure functions
-  (=RebuildState=, =recovery_action=, =presentation_blocker=,
-  =retry_delay_ms=) that are tested without a compositor.
+- The suite needs no display: the surface and gate logic is factored into pure
+  functions (=RebuildState=, =recovery_action=, =retry_delay_ms=,
+  =compliance::evaluate=) that are tested without a compositor.
 - The Scheme tests (=tests/theme.rs=, =tests/config.rs=) are ~harness = false~
   binaries with their own =main=, because Guile is global and thread-affine and
   libtest runs tests on worker threads.

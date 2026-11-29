@@ -180,11 +180,6 @@ impl Settings {
         let _ = writeln!(text, "message: {}", self.theme.locked_message);
         let _ = writeln!(
             text,
-            "unavailable-message: {}",
-            self.theme.unavailable_message
-        );
-        let _ = writeln!(
-            text,
             "extra-css: {}",
             if self.theme.extra_css.is_empty() {
                 "(empty)"

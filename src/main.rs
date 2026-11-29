@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use loka::auth::{self, AuthOutcome};
+use loka::compliance;
 use loka::settings::{self, Settings};
 use loka::{locker, report};
 
@@ -25,6 +26,8 @@ Options:
   --config PATH   Read the settings file at PATH
                   (default: $XDG_CONFIG_HOME/loka/settings.scm)
   --check         Print how this machine would lock and authenticate, then exit
+  --compliance    Print the security compliance matrix, then exit 0 when this
+                  machine may be locked and 1 when it may not
   --print-settings  Print the settings a lock screen would use, then exit
   --test-auth     Type a password here and print which stack checked it
   --version, -v   Print the version and exit
@@ -35,9 +38,11 @@ calls (loka! ...), or names an option of its own.  The installed module carries
 the defaults, and a missing or broken file is reported and the defaults used:
 a colour is never a reason to leave a session unlocked.
 LOKA_SCHEME_DIR overrides the module directory, LOKA_PAM_LIB names the libpam to
-load, LOKA_LOCK_STRICT=1 refuses the unix_chkpwd fallback, LOKA_LOCK_FAIL_CLOSED=1
-refuses to lock at all when no password can be checked, and LOKA_BIN names the
-binary `--lock' should start.
+load, LOKA_LOCK_STRICT=1 refuses the unix_chkpwd fallback,
+LOKA_LOCK_COMPLIANCE=compat accepts the layer-shell overlay when the compositor
+has no ext-session-lock-v1 (every other control stays required), and LOKA_BIN
+names the binary `--lock' should start.  A machine that fails a required
+control is never locked: the session is left as it is and the reason is logged.
 ";
 
 fn main() -> ExitCode {
@@ -55,6 +60,7 @@ fn run() -> Result<ExitCode, String> {
     let mut lock_now = false;
     let mut watch = false;
     let mut check = false;
+    let mut compliance = false;
     let mut print_settings = false;
     let mut test_auth = false;
     let mut config: Option<PathBuf> = None;
@@ -74,6 +80,7 @@ fn run() -> Result<ExitCode, String> {
             "--lock-now" | "lock-now" => lock_now = true,
             "--watch" | "watch" => watch = true,
             "--check" | "check" => check = true,
+            "--compliance" | "compliance" => compliance = true,
             "--print-settings" | "print-settings" => print_settings = true,
             "--test-auth" | "test-auth" => test_auth = true,
             "--version" | "-v" | "-V" => {
@@ -102,6 +109,24 @@ fn run() -> Result<ExitCode, String> {
         print!("{}", report::text(&config));
 
         return Ok(ExitCode::SUCCESS);
+    }
+
+    // The gate on its own: the matrix, then the one decision it makes, with an
+    // exit status a script can read.  Never asks for a password, never locks.
+    if compliance {
+        locker::init_for_report();
+
+        let matrix = compliance::check();
+
+        print!("{}", matrix.text());
+
+        // The matrix ends with the decision; the exit status is the
+        // machine-readable half of it.
+        return Ok(if matrix.is_compliant() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
     }
 
     // The resolved settings, without a display and without a lock: the one way
@@ -171,14 +196,10 @@ fn test_auth_command() -> Result<ExitCode, String> {
     }
 
     if !capability.checks_passwords() {
-        match auth::blocker() {
-            Some(reason) => {
-                println!("this machine cannot check a password, and loka will not lock: {reason}")
-            }
-            None => println!(
-                "this machine cannot check a password; the lock screen unlocks without one"
-            ),
-        }
+        println!(
+            "this machine cannot check a password, so loka will not lock: {}",
+            capability.summary()
+        );
 
         return Ok(ExitCode::SUCCESS);
     }
@@ -207,8 +228,8 @@ fn test_auth_command() -> Result<ExitCode, String> {
         }
         AuthOutcome::Unavailable => {
             println!(
-                "not checked: the stack could not reach the credential store, so the lock \
-                 screen would unlock without a password"
+                "not checked: the stack could not reach the credential store, so loka will \
+                 not take a lock"
             );
 
             Ok(ExitCode::FAILURE)

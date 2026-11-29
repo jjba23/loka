@@ -11,12 +11,12 @@
 //! helper fallback, the retry policy, the logind triggers, and the Scheme
 //! settings file that decides how the lock is drawn.
 //!
-//! One decision precedes all of it: [`auth::capability`] verifies what this
-//! machine can actually check before a surface exists.  A screen whose password
-//! nothing can check would be a session its owner cannot get back into, so that
-//! machine gets a lock that unlocks without a password instead, and a
-//! fail-closed configuration (`LOKA_LOCK_STRICT`, `LOKA_LOCK_FAIL_CLOSED`)
-//! refuses to lock rather than do either.
+//! One decision precedes all of it: [`compliance::check`] verifies what this
+//! machine can enforce and check before a surface exists.  A screen whose
+//! password nothing can check, or whose windows the compositor does not own,
+//! would be a session its owner cannot get back into; that machine is not
+//! locked at all, and the reason is logged.  The catalog, the profiles and the
+//! test matrix are documented in `docs/compliance.org`.
 //!
 //! ```
 //! use loka::policy::retry_delay_ms;
@@ -35,6 +35,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod auth;
+pub mod compliance;
 pub mod elf;
 pub mod guile;
 pub mod locker;

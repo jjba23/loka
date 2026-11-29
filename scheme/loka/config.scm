@@ -34,7 +34,6 @@
 ;;   message              the line a monitor that is not the primary one shows
 ;;                        (the theme calls it `locked-message')
 ;;   prompt               the line above the password entry
-;;   unavailable-message  what a lock with no password to check says instead
 ;;   background           the colour behind every monitor's surface
 ;;   panel                the colour of the centred panel
 ;;   foreground           the clock, date, prompt and message colour
@@ -47,6 +46,11 @@
 ;;   panel-padding        space inside the panel, in pixels
 ;;   entry-width          the password entry's minimum width, in pixels
 ;;   extra-css            CSS appended after the generated rules
+;;
+;; `#:unavailable-message' was removed with the passwordless lock screen.  A
+;; file that still names it loads, and the option is ignored like any other
+;; unknown one: there is no screen left that needs a line instead of a
+;; password.
 ;;
 ;; A missing file is not an error: the program draws the module's defaults.  A
 ;; file that raises is reported and the defaults are used, so a wrong colour

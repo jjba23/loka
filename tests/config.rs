@@ -36,7 +36,6 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
 
 (loka! #:message "Locked by loka"
        #:prompt "Enter the passphrase"
-       #:unavailable-message "No password can be checked. Press Enter."
        #:background "#07090d"
        #:panel "#12161d"
        #:foreground "#e8ecf5"
@@ -58,10 +57,6 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
     assert!(resolved.loaded());
     assert_eq!(theme.locked_message, "Locked by loka");
     assert_eq!(theme.prompt, "Enter the passphrase");
-    assert_eq!(
-        theme.unavailable_message,
-        "No password can be checked. Press Enter."
-    );
     assert_eq!(theme.background, "#07090d");
     assert_eq!(theme.panel, "#12161d");
     assert_eq!(theme.foreground, "#e8ecf5");
@@ -156,6 +151,30 @@ fn unknown_keys_and_unset_values_are_ignored(guile: &Guile, directory: &Path) {
     assert_eq!(theme.panel, Theme::default().panel);
 }
 
+/// The passwordless screen is gone, and so is the key that described it.  A
+/// settings file that still names it loads like any other unknown option --
+/// ignored, never an error, and never a promise that a lock lets anyone in.
+fn the_removed_unavailable_message_key_is_ignored(guile: &Guile, directory: &Path) {
+    let config = write(
+        directory,
+        r#"
+(use-modules (loka config))
+(loka! #:unavailable-message "Press Enter to unlock."
+       #:prompt "Enter your password")
+"#,
+    );
+    let resolved = guile
+        .settings(&config)
+        .expect("a file naming a removed key still loads");
+
+    assert!(resolved.loaded());
+    assert_eq!(resolved.theme.prompt, "Enter your password");
+    assert_eq!(
+        resolved.theme.locked_message,
+        Theme::default().locked_message
+    );
+}
+
 /// The theme module is still the language's floor: a file that names it
 /// directly, as `configure-lock!' always allowed, resolves the same way.
 fn a_file_written_against_the_theme_module_still_works(guile: &Guile, directory: &Path) {
@@ -184,6 +203,7 @@ fn main() {
     a_missing_file_yields_the_defaults();
     a_broken_file_is_an_error_with_defaults_still_available(&guile, directory.path());
     unknown_keys_and_unset_values_are_ignored(&guile, directory.path());
+    the_removed_unavailable_message_key_is_ignored(&guile, directory.path());
     a_file_written_against_the_theme_module_still_works(&guile, directory.path());
 
     println!("loka config: ok");
