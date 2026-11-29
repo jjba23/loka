@@ -226,9 +226,12 @@ pacman -Syu --noconfirm --needed ca-certificates curl tar $DEPS
 rustup_toolchain
 useradd -m builder
 cd "/work/packaging/arch"
+# The tarball here is the working tree, not the tagged archive the PKGBUILD
+# names, so its bytes cannot match a pinned checksum: --skipinteg keeps the
+# run about the recipe and the installed binary, not about the sum.
 source_archive "/work/packaging/arch/$PKG-$VERSION.tar.gz"
 chown -R builder /work
-su builder -s /bin/bash -c "cd /work/packaging/arch && PATH=/opt/cargo/bin:\$PATH RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo makepkg --noconfirm"
+su builder -s /bin/bash -c "cd /work/packaging/arch && PATH=/opt/cargo/bin:\$PATH RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo makepkg --noconfirm --skipinteg"
 artifacts
 cp /work/packaging/arch/*.pkg.tar.zst /out/
 pacman -U --noconfirm /work/packaging/arch/*.pkg.tar.zst
