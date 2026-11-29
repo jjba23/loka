@@ -1,4 +1,4 @@
-;; hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+;; loka -- a lock screen and session authenticator written in Rust, GTK4 and
 ;; GNU Guile Scheme
 ;;
 ;; SPDX-License-Identifier: MIT
@@ -25,18 +25,18 @@
 ;;   unavailable-message  what a lock that cannot check a password says
 ;;   extra-css        CSS appended after the generated rules
 ;;
-;; The program's own settings file, $XDG_CONFIG_HOME/hasp/settings.scm, imports
-;; `(hasp config)', which is a named language over this module:
+;; The program's own settings file, $XDG_CONFIG_HOME/loka/settings.scm, imports
+;; `(loka config)', which is a named language over this module:
 ;;
-;;   (use-modules (hasp config))
-;;   (hasp! #:background "#07090d"
+;;   (use-modules (loka config))
+;;   (loka! #:background "#07090d"
 ;;          #:panel "#12161d"
 ;;          #:clock-size 88
 ;;          #:clock-format "%H:%M:%S"
 ;;          #:prompt "Enter the passphrase")
 ;;
 ;; `configure-lock!' stays the way a file evaluated *inside* this module
-;; changes the look, and the way `(hasp config)' applies a settings file.
+;; changes the look, and the way `(loka config)' applies a settings file.
 ;;
 ;; Values that are not set keep the defaults below, an option this module does
 ;; not know is ignored rather than refused, and a file that raises is reported
@@ -44,7 +44,7 @@
 
 ;;; Code:
 
-(define-module (hasp theme)
+(define-module (loka theme)
   ;; The user's file is evaluated into this module with `load'.
   #:declarative? #f
   #:export (configure-lock!

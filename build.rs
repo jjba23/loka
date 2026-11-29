@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -11,10 +11,10 @@ fn main() {
     pkg_config::Config::new()
         .atleast_version("3.0")
         .probe("guile-3.0")
-        .expect("hasp needs GNU Guile 3.0 development files (guile-3.0.pc)");
+        .expect("loka needs GNU Guile 3.0 development files (guile-3.0.pc)");
 
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=HASP_SCHEME_DIR");
+    println!("cargo:rerun-if-env-changed=LOKA_SCHEME_DIR");
 
     // The lock screen loads PAM at run time.  The path the build linked against
     // is a candidate after the host's own library: a Nix or Guix build can have
@@ -26,6 +26,6 @@ fn main() {
         .probe("pam")
         && let Some(libdir) = pam.link_paths.first()
     {
-        println!("cargo:rustc-env=HASP_PAM_LIBDIR={}", libdir.display());
+        println!("cargo:rustc-env=LOKA_PAM_LIBDIR={}", libdir.display());
     }
 }

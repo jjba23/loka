@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -12,8 +12,8 @@
 
 use std::path::PathBuf;
 
-use hasp::guile::Guile;
-use hasp::theme::Theme;
+use loka::guile::Guile;
+use loka::theme::Theme;
 
 fn scheme_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scheme")
@@ -25,7 +25,7 @@ fn defaults_match_the_scheme_module(guile: &Guile) {
     assert_eq!(
         theme,
         Theme::default(),
-        "scheme/hasp/theme.scm and Theme::default must agree"
+        "scheme/loka/theme.scm and Theme::default must agree"
     );
     assert!(theme.extra_css.is_empty());
 }
@@ -42,7 +42,7 @@ fn a_user_file_overrides_only_what_it_sets(guile: &Guile) {
                  #:clock-size 96
                  #:clock-format "%H:%M:%S"
                  #:prompt "Enter the passphrase"
-                 #:extra-css ".hasp-lock-clock { letter-spacing: 2px; }")
+                 #:extra-css ".loka-lock-clock { letter-spacing: 2px; }")
 "##,
     )
     .expect("write the theme");

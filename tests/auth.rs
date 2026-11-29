@@ -1,4 +1,4 @@
-// hasp -- a Wayland lock screen and session authenticator written in Rust,
+// loka -- a Wayland lock screen and session authenticator written in Rust,
 // GTK4 and GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -8,7 +8,7 @@
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
-use hasp::auth::{self, PasswordPath, password_path};
+use loka::auth::{self, PasswordPath, password_path};
 
 #[test]
 fn a_password_path_is_pam_then_the_helper_then_nothing() {
@@ -62,9 +62,9 @@ fn the_per_user_service_is_private_and_reusable() {
     let runtime = tempfile::tempdir().expect("a temporary runtime directory");
     let directory = auth::confdir(runtime.path()).expect("a writable runtime directory");
 
-    assert_eq!(directory, runtime.path().join("hasp").join("pam.d"));
+    assert_eq!(directory, runtime.path().join("loka").join("pam.d"));
 
-    for path in [runtime.path().join("hasp"), directory.clone()] {
+    for path in [runtime.path().join("loka"), directory.clone()] {
         let mode = std::fs::metadata(&path)
             .expect("the service directory")
             .permissions()
@@ -74,7 +74,7 @@ fn the_per_user_service_is_private_and_reusable() {
         assert_eq!(mode, 0o700, "{} is not private", path.display());
     }
 
-    let file = directory.join("hasp-lock");
+    let file = directory.join("loka-lock");
     let contents = std::fs::read_to_string(&file).expect("the service file");
 
     assert!(contents.contains("auth required pam_unix.so"));
@@ -99,7 +99,7 @@ fn an_unsafe_runtime_directory_is_refused() {
 
     // A symlink where the service file goes.
     let runtime = tempfile::tempdir().expect("a temporary runtime directory");
-    let directory = runtime.path().join("hasp").join("pam.d");
+    let directory = runtime.path().join("loka").join("pam.d");
 
     std::fs::create_dir_all(&directory).expect("the service directory");
 
@@ -107,7 +107,7 @@ fn an_unsafe_runtime_directory_is_refused() {
 
     std::fs::write(&elsewhere, "auth required pam_deny.so\n").expect("the decoy stack");
 
-    std::os::unix::fs::symlink(&elsewhere, directory.join("hasp-lock"))
+    std::os::unix::fs::symlink(&elsewhere, directory.join("loka-lock"))
         .expect("a symlink in the way");
 
     assert_eq!(auth::confdir(runtime.path()), None);
@@ -118,7 +118,7 @@ fn an_unsafe_runtime_directory_is_refused() {
     let target = linked.path().join("target");
 
     std::fs::create_dir_all(&target).expect("the target directory");
-    std::os::unix::fs::symlink(&target, linked.path().join("hasp")).expect("a symlinked root");
+    std::os::unix::fs::symlink(&target, linked.path().join("loka")).expect("a symlinked root");
 
     assert_eq!(auth::confdir(linked.path()), None);
 }
@@ -126,7 +126,7 @@ fn an_unsafe_runtime_directory_is_refused() {
 #[test]
 fn a_directory_others_can_write_is_made_private_or_refused() {
     let runtime = tempfile::tempdir().expect("a temporary runtime directory");
-    let root = runtime.path().join("hasp");
+    let root = runtime.path().join("loka");
 
     std::fs::create_dir_all(&root).expect("the service directory");
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).expect("a lax mode");

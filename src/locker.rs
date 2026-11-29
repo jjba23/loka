@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -7,7 +7,7 @@
 //! The lock screen.
 //!
 //! Locking is not a panel that can be clicked away.  On a compositor that
-//! implements `ext-session-lock-v1`, hasp asks the compositor for a session
+//! implements `ext-session-lock-v1`, loka asks the compositor for a session
 //! lock: the compositor owns the surfaces, nothing can be placed above them,
 //! and the session stays locked if this process dies.  A compositor without
 //! the protocol (and X11) gets one overlay layer surface per output with the
@@ -34,7 +34,7 @@
 //! attempts in a row come back "authentication is unavailable" -- the answer
 //! then does not depend on what was typed, and holding the session hostage
 //! behind it would be the lockout this design exists to avoid.  Only a
-//! fail-closed configuration (`HASP_LOCK_STRICT` or `HASP_LOCK_FAIL_CLOSED`)
+//! fail-closed configuration (`LOKA_LOCK_STRICT` or `LOKA_LOCK_FAIL_CLOSED`)
 //! keeps the old refusal to lock.
 //!
 //! The windows follow the monitor model.  A hotplug rebuilds the fallback
@@ -141,7 +141,7 @@ pub fn watch_logind() {
 
 /// Run the logind watcher as a standalone process.
 ///
-/// A host shell can run `hasp --watch` once and leave the process alive; the
+/// A host shell can run `loka --watch` once and leave the process alive; the
 /// GLib main loop is what delivers the D-Bus signals.  Locking itself still
 /// happens in a separate `--lock-now' process, so a host that exits does not
 /// take an active lock screen with it.
@@ -157,7 +157,7 @@ pub fn watch() -> glib::ExitCode {
 
 /// Remember the settings file the lock screens this process starts must read.
 ///
-/// `--lock` and `--watch` start `hasp --lock-now` as another process, and that
+/// `--lock` and `--watch` start `loka --lock-now` as another process, and that
 /// process derives the default settings path from the environment exactly as
 /// this one did; a path the user named with `--config` has to be handed over,
 /// or the lock would read a different file than the one the user checked.
@@ -171,7 +171,7 @@ fn settings_path() -> Option<PathBuf> {
 
 /// Starts one detached lock screen unless the previous one is still running.
 /// The lock is a separate GTK application, so there is no window to present
-/// in this process; `hasp --lock` is the same entry point a keybinding uses.
+/// in this process; `loka --lock` is the same entry point a keybinding uses.
 /// Both logind and a shell's idle timer reach the lock through here.
 pub fn lock() {
     reset_supervision();
@@ -243,26 +243,26 @@ fn spawn_lock_screen(ready_file: Option<&PathBuf>) -> bool {
     spawn_lock_screen_with(ready_file, false)
 }
 
-/// The hasp binary a lock process should run.
+/// The loka binary a lock process should run.
 ///
-/// A shell that links this crate is not necessarily named hasp, so the
-/// executable cannot be `current_exe`: `HASP_BIN` is obeyed first, then a
-/// sibling `hasp` beside the caller, then `$PATH`.  Running `hasp --lock`
+/// A shell that links this crate is not necessarily named loka, so the
+/// executable cannot be `current_exe`: `LOKA_BIN` is obeyed first, then a
+/// sibling `loka` beside the caller, then `$PATH`.  Running `loka --lock`
 /// itself hits the sibling case on its own binary.
-fn hasp_executable() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("HASP_BIN")
+fn loka_executable() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("LOKA_BIN")
         && !path.is_empty()
     {
         return Some(PathBuf::from(path));
     }
 
     if let Ok(current) = std::env::current_exe() {
-        if current.file_name().and_then(|name| name.to_str()) == Some("hasp") {
+        if current.file_name().and_then(|name| name.to_str()) == Some("loka") {
             return Some(current);
         }
 
         if let Some(directory) = current.parent() {
-            let sibling = directory.join("hasp");
+            let sibling = directory.join("loka");
 
             if sibling.is_file() {
                 return Some(sibling);
@@ -272,7 +272,7 @@ fn hasp_executable() -> Option<PathBuf> {
 
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
-            .map(|directory| directory.join("hasp"))
+            .map(|directory| directory.join("loka"))
             .find(|candidate| candidate.is_file())
     })
 }
@@ -294,8 +294,8 @@ fn spawn_lock_screen_with(ready_file: Option<&PathBuf>, software_renderer: bool)
             }
         }
 
-        let Some(executable) = hasp_executable() else {
-            log("could not find hasp to start the lock screen; set HASP_BIN");
+        let Some(executable) = loka_executable() else {
+            log("could not find loka to start the lock screen; set LOKA_BIN");
 
             return false;
         };
@@ -311,11 +311,11 @@ fn spawn_lock_screen_with(ready_file: Option<&PathBuf>, software_renderer: bool)
         }
 
         if let Some(path) = ready_file {
-            command.env("HASP_LOCK_READY_FILE", path);
+            command.env("LOKA_LOCK_READY_FILE", path);
         }
 
         if let Some(path) = &live {
-            command.env("HASP_LOCK_LIVE_FILE", path);
+            command.env("LOKA_LOCK_LIVE_FILE", path);
         }
 
         if software_renderer {
@@ -444,13 +444,13 @@ fn ready_path() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty())
-        .map(|path| path.join("hasp").join("lock-ready"))
+        .map(|path| path.join("loka").join("lock-ready"))
 }
 
 /// The marker a lock screen leaves while it has a surface on screen.  The
 /// shell's supervisor restarts a locker that dies without removing it.
 fn live_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("HASP_LOCK_LIVE_FILE")
+    if let Some(path) = std::env::var_os("LOKA_LOCK_LIVE_FILE")
         && !path.is_empty()
     {
         return Some(PathBuf::from(path));
@@ -459,7 +459,7 @@ fn live_path() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty())
-        .map(|path| path.join("hasp").join("lock-live"))
+        .map(|path| path.join("loka").join("lock-live"))
 }
 
 fn write_live() {
@@ -510,7 +510,7 @@ fn mark_ready() {
             return;
         }
 
-        if let Some(path) = std::env::var_os("HASP_LOCK_READY_FILE")
+        if let Some(path) = std::env::var_os("LOKA_LOCK_READY_FILE")
             && let Err(error) = fs::write(&path, b"ready")
         {
             log(&format!("could not signal lock readiness: {error}"));
@@ -788,7 +788,7 @@ pub fn run(settings: Settings) -> glib::ExitCode {
     LOADED_THEME.with(|slot| *slot.borrow_mut() = Some(settings.theme));
 
     let application = gtk::Application::builder()
-        .application_id("org.jointhefreeworld.hasp.lock")
+        .application_id("org.jointhefreeworld.loka.lock")
         .build();
 
     application.connect_activate(activate);
@@ -797,7 +797,7 @@ pub fn run(settings: Settings) -> glib::ExitCode {
     LOCK_UNPRESENTED.with(|unpresented| unpresented.set(false));
     LOCK_READY.with(|ready| ready.set(false));
 
-    let exit = application.run_with_args(&["hasp-lock"]);
+    let exit = application.run_with_args(&["loka-lock"]);
 
     log(&format!("the lock screen ended ({exit:?})"));
 
@@ -937,7 +937,7 @@ fn fail_lock(application: &gtk::Application) {
 
 /// Releases a suspend's wait for the readiness file after a failed lock.
 fn finish_ready_wait() {
-    let Some(path) = std::env::var_os("HASP_LOCK_READY_FILE") else {
+    let Some(path) = std::env::var_os("LOKA_LOCK_READY_FILE") else {
         return;
     };
 
@@ -1047,11 +1047,11 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
 
     let window = gtk::ApplicationWindow::builder()
         .application(&state.borrow().application)
-        .title("hasp lock")
+        .title("loka lock")
         .build();
 
     window.set_deletable(false);
-    window.add_css_class("hasp-lock");
+    window.add_css_class("loka-lock");
 
     // There is no window-manager close, no click outside that ends a lock, and
     // no key that ends one a password could end.  Escape belongs to the screen
@@ -1286,11 +1286,11 @@ fn create_fallback_window(
 ) {
     let window = gtk::ApplicationWindow::builder()
         .application(&state.borrow().application)
-        .title("hasp lock")
+        .title("loka lock")
         .build();
 
     window.set_deletable(false);
-    window.add_css_class("hasp-lock");
+    window.add_css_class("loka-lock");
     window.connect_close_request(|_| glib::Propagation::Stop);
     connect_passwordless_keys(&window, state);
 
@@ -1307,7 +1307,7 @@ fn create_fallback_window(
 
     window.init_layer_shell();
     window.set_layer(Layer::Overlay);
-    window.set_namespace(Some("hasp-lock"));
+    window.set_namespace(Some("loka-lock"));
 
     if let Some(monitor) = monitor {
         window.set_monitor(Some(monitor));
@@ -1361,26 +1361,26 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
     let overlay = gtk::Overlay::new();
     let background = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
-    background.add_css_class("hasp-lock-background");
+    background.add_css_class("loka-lock-background");
     background.set_hexpand(true);
     background.set_vexpand(true);
     overlay.set_child(Some(&background));
 
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 10);
 
-    panel.add_css_class("hasp-lock-panel");
+    panel.add_css_class("loka-lock-panel");
     panel.set_halign(gtk::Align::Center);
     panel.set_valign(gtk::Align::Center);
     overlay.add_overlay(&panel);
 
     let clock = gtk::Label::new(None);
 
-    clock.add_css_class("hasp-lock-clock");
+    clock.add_css_class("loka-lock-clock");
     panel.append(&clock);
 
     let date = gtk::Label::new(None);
 
-    date.add_css_class("hasp-lock-date");
+    date.add_css_class("loka-lock-date");
     panel.append(&date);
 
     // The line above the controls.  A screen with no password says why rather
@@ -1391,10 +1391,10 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
         (false, _) => theme.locked_message.as_str(),
     }));
 
-    message.add_css_class("hasp-lock-message");
+    message.add_css_class("loka-lock-message");
 
     if primary && mode == UnlockMode::Passwordless {
-        message.add_css_class("hasp-lock-unavailable");
+        message.add_css_class("loka-lock-unavailable");
         message.set_wrap(true);
         message.set_max_width_chars(48);
     }
@@ -1427,7 +1427,7 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
     };
     let button = gtk::Button::with_label("Unlock");
 
-    button.add_css_class("hasp-lock-unlock");
+    button.add_css_class("loka-lock-unlock");
     button.set_halign(gtk::Align::Center);
     panel.append(&button);
 
@@ -1463,7 +1463,7 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
         UnlockMode::Password => {
             let error = gtk::Label::new(None);
 
-            error.add_css_class("hasp-lock-error");
+            error.add_css_class("loka-lock-error");
             panel.append(&error);
 
             Some(error)
@@ -1753,7 +1753,7 @@ fn delivered(state: &Rc<RefCell<Locker>>, outcome: AuthOutcome) {
 /// the session showing the compositor's own "locked, no surface" background.
 /// The entry is hidden, every surface's line is replaced with the explanation,
 /// and the button and key controller already unlock a passwordless screen.  A
-/// deliberate relaxation with a loud log line, and what keeps hasp from locking
+/// deliberate relaxation with a loud log line, and what keeps loka from locking
 /// an owner out of their own session.
 fn stop_asking(state: &Rc<RefCell<Locker>>) {
     {
@@ -1780,7 +1780,7 @@ fn stop_asking(state: &Rc<RefCell<Locker>>) {
 
         for message in &locker.messages {
             message.set_text(&locker.theme.unavailable_message);
-            message.add_css_class("hasp-lock-unavailable");
+            message.add_css_class("loka-lock-unavailable");
             message.set_wrap(true);
             message.set_max_width_chars(48);
         }
@@ -2061,7 +2061,7 @@ fn release_lock(state: &Rc<RefCell<Locker>>) {
 // ---------------------------------------------------------------------------
 
 fn failure_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("HASP_LOCK_STATE_FILE")
+    if let Some(path) = std::env::var_os("LOKA_LOCK_STATE_FILE")
         && !path.is_empty()
     {
         return Some(PathBuf::from(path));
@@ -2070,7 +2070,7 @@ fn failure_path() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty())
-        .map(|path| path.join("hasp").join("lock-failures"))
+        .map(|path| path.join("loka").join("lock-failures"))
 }
 
 fn load_failures() -> u32 {
@@ -2149,5 +2149,5 @@ fn install_css(theme: &Theme) {
 }
 
 fn log(message: &str) {
-    eprintln!("hasp-lock: {message}");
+    eprintln!("loka-lock: {message}");
 }

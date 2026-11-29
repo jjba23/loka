@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+# loka -- a lock screen and session authenticator written in Rust, GTK4 and
 # GNU Guile Scheme
 #
 # SPDX-License-Identifier: MIT
@@ -36,7 +36,7 @@ set-version Update both manifests to VERSION.
 verify      Run the Rust tests, the install smoke test, and the Nix and Guix
             packages when those tools are installed.
 publish     Verify, create and push the tag, build a tarball/checksum, and
-            create the GitHub release.  HASP_RELEASE_NOTES may point at a
+            create the GitHub release.  LOKA_RELEASE_NOTES may point at a
             Markdown file; otherwise GitHub generates the notes.
 
 The worktree must be clean before check/publish.  publish pushes the current
@@ -120,27 +120,27 @@ verify() {
   cargo clippy --all-targets --locked -- -D warnings
   cargo test --locked
 
-  smoke_dir=$(mktemp -d "${TMPDIR:-/tmp}/hasp-smoke.XXXXXX")
+  smoke_dir=$(mktemp -d "${TMPDIR:-/tmp}/loka-smoke.XXXXXX")
 
   scripts/install.sh --prefix=/usr --destdir="$smoke_dir/dest" --debug --no-build
-  [[ -x "$smoke_dir/dest/usr/bin/hasp" ]] || die "the staged binary is missing"
-  [[ -f "$smoke_dir/dest/usr/share/guile/site/3.0/hasp/theme.scm" ]] ||
+  [[ -x "$smoke_dir/dest/usr/bin/loka" ]] || die "the staged binary is missing"
+  [[ -f "$smoke_dir/dest/usr/share/guile/site/3.0/loka/theme.scm" ]] ||
     die "the staged Scheme module is missing"
-  [[ -f "$smoke_dir/dest/usr/share/guile/site/3.0/hasp/config.scm" ]] ||
+  [[ -f "$smoke_dir/dest/usr/share/guile/site/3.0/loka/config.scm" ]] ||
     die "the staged Scheme settings language is missing"
 
   # The staged settings language, read by the staged binary, with no display
   # and no lock: the file's value has to come back out of the installed module.
   settings_file="$smoke_dir/settings.scm"
 
-  printf '(use-modules (hasp config)) (hasp! #:background "#101820")\n' \
+  printf '(use-modules (loka config)) (loka! #:background "#101820")\n' \
     >"$settings_file"
-  HASP_SCHEME_DIR="$smoke_dir/dest/usr/share/guile/site/3.0" \
-    "$smoke_dir/dest/usr/bin/hasp" --print-settings --config="$settings_file" |
+  LOKA_SCHEME_DIR="$smoke_dir/dest/usr/share/guile/site/3.0" \
+    "$smoke_dir/dest/usr/bin/loka" --print-settings --config="$settings_file" |
     grep -q 'background: #101820' ||
     die "the staged settings language could not be read"
 
-  [[ -f "$smoke_dir/dest/usr/share/doc/hasp/pam/hasp-lock" ]] ||
+  [[ -f "$smoke_dir/dest/usr/share/doc/loka/pam/loka-lock" ]] ||
     die "the staged PAM example is missing"
 
   if command -v nix-build >/dev/null 2>&1; then
@@ -168,23 +168,23 @@ publish() {
   verify
 
   mkdir -p dist
-  local tarball="dist/hasp-${version}.tar.gz"
-  git archive --format=tar.gz --prefix="hasp-${version}/" \
+  local tarball="dist/loka-${version}.tar.gz"
+  git archive --format=tar.gz --prefix="loka-${version}/" \
     -o "$tarball" HEAD
   sha256sum "$tarball" >"${tarball}.sha256"
 
-  git tag -a "v${version}" -m "hasp ${version}"
+  git tag -a "v${version}" -m "loka ${version}"
   git push origin "$(git branch --show-current)"
   git push origin "v${version}"
 
-  if [[ -n "${HASP_RELEASE_NOTES:-}" ]]; then
-    [[ -f "$HASP_RELEASE_NOTES" ]] ||
-      die "HASP_RELEASE_NOTES does not exist: $HASP_RELEASE_NOTES"
-    gh release create "v${version}" --title "hasp ${version}" \
-      --notes-file "$HASP_RELEASE_NOTES" \
+  if [[ -n "${LOKA_RELEASE_NOTES:-}" ]]; then
+    [[ -f "$LOKA_RELEASE_NOTES" ]] ||
+      die "LOKA_RELEASE_NOTES does not exist: $LOKA_RELEASE_NOTES"
+    gh release create "v${version}" --title "loka ${version}" \
+      --notes-file "$LOKA_RELEASE_NOTES" \
       "$tarball" "${tarball}.sha256"
   else
-    gh release create "v${version}" --title "hasp ${version}" \
+    gh release create "v${version}" --title "loka ${version}" \
       --generate-notes "$tarball" "${tarball}.sha256"
   fi
 }

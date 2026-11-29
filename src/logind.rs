@@ -1,4 +1,4 @@
-// hasp -- a Wayland shell written in Rust, GTK4 and GNU Guile Scheme
+// loka -- a Wayland shell written in Rust, GTK4 and GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -237,7 +237,7 @@ fn dispatch(
 /// the delay.  A `None` answer is logged by the caller and must not be treated
 /// as a successful lock.
 pub fn sleep_delay_inhibitor(connection: &gio::DBusConnection) -> Option<OwnedFd> {
-    let parameters = ("sleep", "hasp", "lock before sleep", "delay").to_variant();
+    let parameters = ("sleep", "loka", "lock before sleep", "delay").to_variant();
     let (reply, fd_list) = connection
         .call_with_unix_fd_list_sync(
             Some(LOGIND_NAME),
@@ -258,5 +258,5 @@ pub fn sleep_delay_inhibitor(connection: &gio::DBusConnection) -> Option<OwnedFd
 }
 
 fn log(message: &str) {
-    eprintln!("hasp-lock: {message}");
+    eprintln!("loka-lock: {message}");
 }

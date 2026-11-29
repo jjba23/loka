@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -8,14 +8,14 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use hasp::auth::{self, AuthOutcome};
-use hasp::settings::{self, Settings};
-use hasp::{locker, report};
+use loka::auth::{self, AuthOutcome};
+use loka::settings::{self, Settings};
+use loka::{locker, report};
 
 const USAGE: &str = "\
-hasp -- a Wayland lock screen, Rust and GNU Guile Scheme
+loka -- a Wayland lock screen, Rust and GNU Guile Scheme
 
-Usage: hasp [OPTIONS]
+Usage: loka [OPTIONS]
 
 Options:
   --lock          Start a lock screen for this session
@@ -23,20 +23,20 @@ Options:
                   process is started with this, never by hand)
   --watch         Follow logind and lock when the session is left
   --config PATH   Read the settings file at PATH
-                  (default: $XDG_CONFIG_HOME/hasp/settings.scm)
+                  (default: $XDG_CONFIG_HOME/loka/settings.scm)
   --check         Print how this machine would lock and authenticate, then exit
   --print-settings  Print the settings a lock screen would use, then exit
   --test-auth     Type a password here and print which stack checked it
   --version, -v   Print the version and exit
   -h, --help      Print this help and exit
 
-The settings are Scheme: ~/.config/hasp/settings.scm imports (hasp config) and
-calls (hasp! ...), or names an option of its own.  The installed module carries
+The settings are Scheme: ~/.config/loka/settings.scm imports (loka config) and
+calls (loka! ...), or names an option of its own.  The installed module carries
 the defaults, and a missing or broken file is reported and the defaults used:
 a colour is never a reason to leave a session unlocked.
-HASP_SCHEME_DIR overrides the module directory, HASP_PAM_LIB names the libpam to
-load, HASP_LOCK_STRICT=1 refuses the unix_chkpwd fallback, HASP_LOCK_FAIL_CLOSED=1
-refuses to lock at all when no password can be checked, and HASP_BIN names the
+LOKA_SCHEME_DIR overrides the module directory, LOKA_PAM_LIB names the libpam to
+load, LOKA_LOCK_STRICT=1 refuses the unix_chkpwd fallback, LOKA_LOCK_FAIL_CLOSED=1
+refuses to lock at all when no password can be checked, and LOKA_BIN names the
 binary `--lock' should start.
 ";
 
@@ -44,7 +44,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(message) => {
-            eprintln!("hasp: {message}");
+            eprintln!("loka: {message}");
             ExitCode::FAILURE
         }
     }
@@ -77,7 +77,7 @@ fn run() -> Result<ExitCode, String> {
             "--print-settings" | "print-settings" => print_settings = true,
             "--test-auth" | "test-auth" => test_auth = true,
             "--version" | "-v" | "-V" => {
-                println!("hasp {}", env!("CARGO_PKG_VERSION"));
+                println!("loka {}", env!("CARGO_PKG_VERSION"));
 
                 return Ok(ExitCode::SUCCESS);
             }
@@ -149,14 +149,14 @@ fn resolved(config: &Path) -> Settings {
     match settings::load(config) {
         Ok(settings) => settings,
         Err(error) => {
-            eprintln!("hasp: {error}; using the defaults");
+            eprintln!("loka: {error}; using the defaults");
 
             Settings::unreadable(config)
         }
     }
 }
 
-/// `hasp --test-auth`: check one password here, in the terminal.
+/// `loka --test-auth`: check one password here, in the terminal.
 ///
 /// A lock screen cannot explain itself, so this is what a user runs when the
 /// password they know is right is refused: it prints the path the lock would
@@ -173,7 +173,7 @@ fn test_auth_command() -> Result<ExitCode, String> {
     if !capability.checks_passwords() {
         match auth::blocker() {
             Some(reason) => {
-                println!("this machine cannot check a password, and hasp will not lock: {reason}")
+                println!("this machine cannot check a password, and loka will not lock: {reason}")
             }
             None => println!(
                 "this machine cannot check a password; the lock screen unlocks without one"

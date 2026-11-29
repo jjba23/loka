@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -11,7 +11,7 @@
 //! knows the setuid helper those modules exec.  The declarations below are the
 //! whole ABI boundary; they are reviewed against `security/pam_appl.h`.
 //!
-//! A store-built hasp (Nix, Guix) links its own C library, so the host's
+//! A store-built loka (Nix, Guix) links its own C library, so the host's
 //! `libpam` cannot always be loaded into it: that library may need the host's
 //! `libaudit` and `libeconf`, which the store's loader does not search, and may
 //! be built against a newer glibc than the one already in the process.  Two
@@ -25,7 +25,7 @@
 //!   the store's `unix_chkpwd`, which is not setuid: every password would come
 //!   back as `PAM_AUTHINFO_UNAVAIL`.
 //!
-//! The second case is why hasp does not take "the library loaded" for an
+//! The second case is why loka does not take "the library loaded" for an
 //! answer.  Before the screen is covered it verifies, for the stack it is
 //! about to use, that every module the stack requires is installed in that
 //! library's own module directory and that a `pam_unix` verifier has a setuid
@@ -35,8 +35,8 @@
 //! helper every distribution installs for exactly this purpose — and when even
 //! that is unavailable the lock screen presents itself with no password at all
 //! rather than trapping its owner behind a check that can never succeed.  That
-//! last case is [`Capability::NoPassword`]; `HASP_LOCK_FAIL_CLOSED` (or
-//! `HASP_LOCK_STRICT`) makes such a machine refuse to lock instead.
+//! last case is [`Capability::NoPassword`]; `LOKA_LOCK_FAIL_CLOSED` (or
+//! `LOKA_LOCK_STRICT`) makes such a machine refuse to lock instead.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs::{self, OpenOptions};
@@ -134,7 +134,7 @@ pub enum AuthOutcome {
 pub enum Stack {
     /// An administrator's `/etc/pam.d/<name>` file; authoritative when it runs.
     Admin(&'static str),
-    /// hasp's own `pam_unix` service in the user's runtime directory.
+    /// loka's own `pam_unix` service in the user's runtime directory.
     Private(PathBuf),
     /// No PAM service and no library: only the host's helper can answer.
     LocalFallback,
@@ -331,7 +331,7 @@ fn is_glibc_soname(soname: &str) -> bool {
 
 /// The library directories to try, most host-specific first.
 ///
-/// `HASP_PAM_LIB` names one library explicitly and is reported even when it
+/// `LOKA_PAM_LIB` names one library explicitly and is reported even when it
 /// does not load: a typo there is a configuration error, not something to
 /// paper over with the next candidate.  The path the build linked against comes
 /// after the host's own libraries, because a store build's `libpam` cannot
@@ -339,7 +339,7 @@ fn is_glibc_soname(soname: &str) -> bool {
 pub fn candidates() -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
 
-    if let Some(library) = std::env::var("HASP_PAM_LIB")
+    if let Some(library) = std::env::var("LOKA_PAM_LIB")
         .ok()
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
@@ -363,7 +363,7 @@ pub fn candidates() -> Vec<String> {
         }
     }
 
-    if let Some(libdir) = option_env!("HASP_PAM_LIBDIR")
+    if let Some(libdir) = option_env!("LOKA_PAM_LIBDIR")
         && !libdir.is_empty()
     {
         push_unique(&mut paths, format!("{libdir}/libpam.so.0"));
@@ -892,7 +892,7 @@ pub fn notes() -> &'static [String] {
     &probe().notes
 }
 
-/// The library hasp actually verified, for `--check`.
+/// The library loka actually verified, for `--check`.
 pub fn pam_path() -> Option<&'static str> {
     probe().pam.as_ref().map(|pam| pam.path.as_str())
 }
@@ -1022,29 +1022,29 @@ fn run_probe() -> Probing {
 pub fn blocker() -> Option<String> {
     match capability() {
         Capability::NoPassword { reason } if refuse_without_auth() => Some(format!(
-            "{reason}; HASP_LOCK_FAIL_CLOSED refuses a lock with no password to check"
+            "{reason}; LOKA_LOCK_FAIL_CLOSED refuses a lock with no password to check"
         )),
         _ => None,
     }
 }
 
-/// TRUE when `HASP_LOCK_STRICT` or `HASP_LOCK_FAIL_CLOSED` asks for a
+/// TRUE when `LOKA_LOCK_STRICT` or `LOKA_LOCK_FAIL_CLOSED` asks for a
 /// fail-closed lock screen: PAM or nothing, never the host's helper and never a
 /// passwordless screen.
 pub fn refuse_without_auth() -> bool {
     strict_mode() || fail_closed_mode()
 }
 
-/// TRUE when `HASP_LOCK_STRICT` asks for a fail-closed lock screen: PAM or
+/// TRUE when `LOKA_LOCK_STRICT` asks for a fail-closed lock screen: PAM or
 /// nothing, never the host's helper.
 pub fn strict_mode() -> bool {
-    strict_from_value(std::env::var("HASP_LOCK_STRICT").ok().as_deref())
+    strict_from_value(std::env::var("LOKA_LOCK_STRICT").ok().as_deref())
 }
 
-/// TRUE when `HASP_LOCK_FAIL_CLOSED` refuses the passwordless lock screen that
+/// TRUE when `LOKA_LOCK_FAIL_CLOSED` refuses the passwordless lock screen that
 /// a machine with no usable password check would otherwise present.
 pub fn fail_closed_mode() -> bool {
-    strict_from_value(std::env::var("HASP_LOCK_FAIL_CLOSED").ok().as_deref())
+    strict_from_value(std::env::var("LOKA_LOCK_FAIL_CLOSED").ok().as_deref())
 }
 
 /// The documented spellings of the lock's boolean switches.
@@ -1096,7 +1096,7 @@ pub fn password_path(pam_ready: bool, helper_available: bool, strict: bool) -> P
 fn service_name(stack: &Stack) -> &'static str {
     match stack {
         Stack::Admin(service) => service,
-        Stack::Private(_) => "hasp-lock",
+        Stack::Private(_) => "loka-lock",
         Stack::LocalFallback => "other",
     }
 }
@@ -1104,7 +1104,7 @@ fn service_name(stack: &Stack) -> &'static str {
 fn stack_file(stack: &Stack) -> Option<PathBuf> {
     match stack {
         Stack::Admin(service) => find_config(service, &CONFIG_DIRS.map(PathBuf::from)),
-        Stack::Private(directory) => Some(directory.join("hasp-lock")),
+        Stack::Private(directory) => Some(directory.join("loka-lock")),
         Stack::LocalFallback => None,
     }
 }
@@ -1243,7 +1243,7 @@ fn unix_verifier_problem(module: &Path) -> Option<String> {
 
 /// The `unix_chkpwd` a module execs, as its own bytes name it.
 fn named_helper(module: &Path) -> Option<PathBuf> {
-    /// A module larger than this is not one hasp will scan.
+    /// A module larger than this is not one loka will scan.
     const MAX_MODULE: u64 = 8 * 1024 * 1024;
     const NEEDLE: &[u8] = b"unix_chkpwd";
 
@@ -1407,12 +1407,12 @@ const SERVICE_FILE: &str = "auth required pam_unix.so\naccount required pam_unix
 
 /// The service names a lock screen may borrow, most specific first.
 ///
-/// `hasp-lock` is the reviewed stack a site installs; `login` is what every
+/// `loka-lock` is the reviewed stack a site installs; `login` is what every
 /// distribution ships for a session; `system-auth` and `password-auth` are the
 /// RHEL spelling, and `common-auth` the Debian/Arch one, for a machine whose
 /// greeter policy lives in that fragment.
 const SERVICES: [&str; 5] = [
-    "hasp-lock",
+    "loka-lock",
     "login",
     "system-auth",
     "password-auth",
@@ -1423,7 +1423,7 @@ fn service_exists(name: &str) -> bool {
     find_config(name, &CONFIG_DIRS.map(PathBuf::from)).is_some()
 }
 
-/// Writes a minimal per-user PAM service to `<runtime_dir>/hasp/pam.d` and
+/// Writes a minimal per-user PAM service to `<runtime_dir>/loka/pam.d` and
 /// returns that directory.
 ///
 /// The service is only a fallback for a machine with no session stack to
@@ -1441,7 +1441,7 @@ pub fn confdir(runtime_dir: &Path) -> Option<PathBuf> {
         return None;
     }
 
-    let root = runtime_dir.join("hasp");
+    let root = runtime_dir.join("loka");
     let directory = root.join("pam.d");
 
     for path in [&root, &directory] {
@@ -1450,7 +1450,7 @@ pub fn confdir(runtime_dir: &Path) -> Option<PathBuf> {
         }
     }
 
-    let file = directory.join("hasp-lock");
+    let file = directory.join("loka-lock");
     let mut handle = OpenOptions::new()
         .write(true)
         .create(true)
@@ -1561,7 +1561,7 @@ fn stack_starts(pam: &Pam, stack: &Stack, user: &CStr) -> bool {
 
             unsafe {
                 start_confdir(
-                    c"hasp-lock".as_ptr(),
+                    c"loka-lock".as_ptr(),
                     user.as_ptr(),
                     &conversation,
                     directory.as_ptr(),
@@ -1666,7 +1666,7 @@ fn pam_authenticate(pam: &Pam, stack: &Stack, password: &mut [u8]) -> AuthOutcom
 
             unsafe {
                 start_confdir(
-                    c"hasp-lock".as_ptr(),
+                    c"loka-lock".as_ptr(),
                     user.as_ptr(),
                     &conversation,
                     directory.as_ptr(),
@@ -1927,7 +1927,7 @@ pub fn session_user() -> Option<String> {
 }
 
 fn log(message: &str) {
-    eprintln!("hasp-lock: {message}");
+    eprintln!("loka-lock: {message}");
 }
 
 #[cfg(test)]
@@ -2047,7 +2047,7 @@ session   required   pam_unix.so
 
     #[test]
     fn a_module_names_the_helper_its_build_baked_in() {
-        // The case that broke a store-built hasp: the module names a helper
+        // The case that broke a store-built loka: the module names a helper
         // path from another system, and that path is what has to be checked.
         let directory = tempfile::tempdir().expect("a temporary directory");
         let module = directory.path().join("pam_unix.so");

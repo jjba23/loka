@@ -459,18 +459,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
-name = "hasp"
-version = "0.3.0"
-dependencies = [
- "gio",
- "gtk4",
- "gtk4-layer-shell",
- "libc",
- "pkg-config",
- "tempfile",
-]
-
-[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -509,6 +497,18 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "loka"
+version = "0.3.0"
+dependencies = [
+ "gio",
+ "gtk4",
+ "gtk4-layer-shell",
+ "libc",
+ "pkg-config",
+ "tempfile",
+]
 
 [[package]]
 name = "memchr"

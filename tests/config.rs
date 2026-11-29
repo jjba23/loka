@@ -1,11 +1,11 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The lock screen's own Scheme settings, read without a shell and without a
-//! display: the language `(hasp config)` builds, the types it resolves to, and
+//! display: the language `(loka config)` builds, the types it resolves to, and
 //! the errors a broken file produces.
 //!
 //! libtest runs a `#[test]` on a worker thread; Guile's GC signal delivery
@@ -14,9 +14,9 @@
 
 use std::path::Path;
 
-use hasp::guile::Guile;
-use hasp::settings::{self, Settings};
-use hasp::theme::Theme;
+use loka::guile::Guile;
+use loka::settings::{self, Settings};
+use loka::theme::Theme;
 
 fn write(directory: &Path, body: &str) -> std::path::PathBuf {
     let path = directory.join("settings.scm");
@@ -32,9 +32,9 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
     let config = write(
         directory,
         r##"
-(use-modules (hasp config))
+(use-modules (loka config))
 
-(hasp! #:message "Locked by hasp"
+(loka! #:message "Locked by loka"
        #:prompt "Enter the passphrase"
        #:unavailable-message "No password can be checked. Press Enter."
        #:background "#07090d"
@@ -48,7 +48,7 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
        #:panel-radius 24
        #:panel-padding 40
        #:entry-width 420
-       #:extra-css ".hasp-lock-clock { letter-spacing: 2px; }")
+       #:extra-css ".loka-lock-clock { letter-spacing: 2px; }")
 "##,
     );
     let resolved = guile.settings(&config).expect("the settings are read");
@@ -56,7 +56,7 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
 
     assert_eq!(resolved.config, config);
     assert!(resolved.loaded());
-    assert_eq!(theme.locked_message, "Locked by hasp");
+    assert_eq!(theme.locked_message, "Locked by loka");
     assert_eq!(theme.prompt, "Enter the passphrase");
     assert_eq!(
         theme.unavailable_message,
@@ -73,7 +73,7 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
     assert_eq!(theme.panel_radius, 24);
     assert_eq!(theme.panel_padding, 40);
     assert_eq!(theme.entry_width, 420);
-    assert_eq!(theme.extra_css, ".hasp-lock-clock { letter-spacing: 2px; }");
+    assert_eq!(theme.extra_css, ".loka-lock-clock { letter-spacing: 2px; }");
 
     // The stylesheet the lock screen installs carries the file's values.
     let css = theme.css();
@@ -86,7 +86,7 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
     let text = resolved.text();
 
     assert!(text.contains("background: #07090d"));
-    assert!(text.contains("message: Locked by hasp"));
+    assert!(text.contains("message: Locked by loka"));
     assert!(text.contains("clock-size: 88"));
     assert!(text.contains("settings: "));
 }
@@ -94,7 +94,7 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
 /// No file is not an error, and it is not a Guile start either: a lock screen
 /// with nothing configured draws the defaults.
 fn a_missing_file_yields_the_defaults() {
-    let absent = Path::new("/nonexistent/hasp/settings.scm");
+    let absent = Path::new("/nonexistent/loka/settings.scm");
     let resolved = settings::load(absent).expect("a missing file is not an error");
 
     assert_eq!(resolved.theme, Theme::default());
@@ -105,7 +105,7 @@ fn a_missing_file_yields_the_defaults() {
 /// A file that raises is an error, and the defaults are still what a lock
 /// screen would draw: locking is never refused because a colour is wrong.
 fn a_broken_file_is_an_error_with_defaults_still_available(guile: &Guile, directory: &Path) {
-    let broken = write(directory, "(use-modules (hasp config)) (hasp! #:background");
+    let broken = write(directory, "(use-modules (loka config)) (loka! #:background");
     let error = guile
         .settings(&broken)
         .expect_err("a broken settings file must not be accepted");
@@ -122,7 +122,7 @@ fn a_broken_file_is_an_error_with_defaults_still_available(guile: &Guile, direct
     // half-applied setting behind: the next read starts from the defaults.
     let after = write(
         directory,
-        "(use-modules (hasp config)) (hasp! #:prompt \"Again\")",
+        "(use-modules (loka config)) (loka! #:prompt \"Again\")",
     );
     let resolved = guile
         .settings(&after)
@@ -138,8 +138,8 @@ fn unknown_keys_and_unset_values_are_ignored(guile: &Guile, directory: &Path) {
     let extended = write(
         directory,
         r#"
-(use-modules (hasp config))
-(hasp! #:prompt "Enter your password"
+(use-modules (loka config))
+(loka! #:prompt "Enter your password"
        #:background #f
        #:future-option 1
        #:future-list '(a b))
@@ -162,7 +162,7 @@ fn a_file_written_against_the_theme_module_still_works(guile: &Guile, directory:
     let config = write(
         directory,
         r##"
-(use-modules (hasp theme))
+(use-modules (loka theme))
 (configure-lock! #:background "#101820" #:clock-size 96)
 "##,
     );
@@ -186,5 +186,5 @@ fn main() {
     unknown_keys_and_unset_values_are_ignored(&guile, directory.path());
     a_file_written_against_the_theme_module_still_works(&guile, directory.path());
 
-    println!("hasp config: ok");
+    println!("loka config: ok");
 }

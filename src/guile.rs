@@ -1,14 +1,14 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! A small, safe Guile runtime for loading hasp's real Scheme configuration.
+//! A small, safe Guile runtime for loading loka's real Scheme configuration.
 //!
 //! A lock screen is configured by a Scheme program, not by another process:
 //! this module starts libguile, evaluates the settings file and reads the alist
-//! `(hasp config)` produces.
+//! `(loka config)` produces.
 //!
 //! The boundary has three rules:
 //!
@@ -184,10 +184,10 @@ impl Guile {
         self.catch(|| Ok(sys::eval(&source))).map(|_| ())
     }
 
-    /// The lock screen's settings: `(hasp config)`'s language over the theme.
+    /// The lock screen's settings: `(loka config)`'s language over the theme.
     ///
     /// `config` is the `--config` file, and it is evaluated as a program:
-    /// it says `(use-modules (hasp config))` for itself and calls `hasp!`,
+    /// it says `(use-modules (loka config))` for itself and calls `loka!`,
     /// exactly as a script would, because that is the whole point of a program
     /// reading its own settings.  The source is read here rather than handed to
     /// Scheme's `load`, which keeps a compiled copy per path in `~/.cache/guile`
@@ -199,7 +199,7 @@ impl Guile {
     /// file is not an error: it answers the defaults, which is what a lock
     /// screen with nothing configured draws.
     pub fn settings(&self, config: &Path) -> Result<Settings, GuileError> {
-        self.eval("(use-modules (hasp theme) (hasp config))")?;
+        self.eval("(use-modules (loka theme) (loka config))")?;
         self.reset_theme()?;
 
         if !config.is_file() {
@@ -208,20 +208,20 @@ impl Guile {
 
         self.eval(&read(config)?)?;
 
-        let entries = self.public_alist(c"hasp config", c"hasp-settings")?;
+        let entries = self.public_alist(c"loka config", c"loka-settings")?;
 
         Ok(Settings::from_alist(config.to_path_buf(), &entries))
     }
 
     /// Read the lock theme, optionally after evaluating `config`.
     ///
-    /// This is the `(hasp theme)` module on its own: `config` is evaluated
+    /// This is the `(loka theme)` module on its own: `config` is evaluated
     /// *inside* that module, so a theme file can call `configure-lock!` with no
     /// import of its own.  A missing file is not an error: the module's defaults
     /// are the theme.  A file that raises is an error, and the caller falls back
     /// to [`Theme::default`] rather than presenting a lock with half a theme.
     pub fn theme(&self, config: Option<&Path>) -> Result<Theme, GuileError> {
-        self.eval("(use-modules (hasp theme))")?;
+        self.eval("(use-modules (loka theme))")?;
 
         // Each read starts from the module's defaults, so a configuration that
         // sets two keys cannot inherit the previous read's third one.
@@ -231,12 +231,12 @@ impl Guile {
             self.eval_in_theme(config)?;
         }
 
-        let entries = self.public_alist(c"hasp theme", c"lock-theme")?;
+        let entries = self.public_alist(c"loka theme", c"lock-theme")?;
 
         Ok(Theme::from_alist(&entries))
     }
 
-    /// Evaluate one file inside `(hasp theme)`, one C call after another.
+    /// Evaluate one file inside `(loka theme)`, one C call after another.
     ///
     /// A theme file written against the module names `configure-lock!` without
     /// importing anything, which is what the module being current is for.  The
@@ -244,11 +244,11 @@ impl Guile {
     /// gives.
     fn eval_in_theme(&self, config: &Path) -> Result<(), GuileError> {
         let source = read(config)?;
-        let module = self.catch(|| Ok(sys::resolve_module(c"hasp theme")))?;
+        let module = self.catch(|| Ok(sys::resolve_module(c"loka theme")))?;
 
         if module == self.false_value {
             return Err(GuileError::Evaluation(
-                "could not resolve the (hasp theme) module".to_owned(),
+                "could not resolve the (loka theme) module".to_owned(),
             ));
         }
 
@@ -264,7 +264,7 @@ impl Guile {
     /// defaults the installed module carries.
     fn reset_theme(&self) -> Result<(), GuileError> {
         let reset = self.catch(|| {
-            let procedure = sys::public_ref(c"hasp theme", c"reset-lock-theme!");
+            let procedure = sys::public_ref(c"loka theme", c"reset-lock-theme!");
 
             Ok(sys::call_0(procedure))
         })?;

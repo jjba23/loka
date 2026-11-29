@@ -3,39 +3,107 @@
 #+email: jjbigorra@gmail.com
 #+options: toc:nil
 
-All notable changes to hasp.  Changes are listed per release, and within each
+All notable changes to loka.  Changes are listed per release, and within each
 release under what was added, changed or fixed.
 
 This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioning]].
 
 *[Unreleased]
 
+** The rebrand: hasp is now loka
+
+The program is the same, under a name that says what it guards.  Everything a
+user or a packager can type, import or set has moved; nothing about the
+behaviour, the settings language or the security model changed.
+
+*** Changed
+
+- *The program, the crate and the binary are =loka=*; the library is imported
+  as =loka::= (=loka::locker::lock()=, =loka::settings::load()=, and so on).
+- *The Scheme modules are =(loka config)= and =(loka theme)=.*  The settings
+  procedure is =loka!= and the accessor is =loka-settings=; the language
+  itself — every option, every default, every range — is unchanged, so an
+  existing file needs two edits: the import and the call.
+- *The settings file is =$XDG_CONFIG_HOME/loka/settings.scm=*, and runtime
+  state lives under =$XDG_RUNTIME_DIR/loka/= (=lock-live=, =lock-ready=,
+  =lock-failures=, =pam.d/=).
+- *Every environment variable moved from =HASP_*= to =LOKA_*=*:  =LOKA_BIN=,
+  =LOKA_SCHEME_DIR=, =LOKA_PAM_LIB=, =LOKA_LOCK_STRICT=,
+  =LOKA_LOCK_FAIL_CLOSED=, =LOKA_LOCK_STATE_FILE=, =LOKA_LOCK_READY_FILE=,
+  =LOKA_LOCK_LIVE_FILE= and, for the release script, =LOKA_RELEASE_NOTES=.
+- *The PAM service is =loka-lock=*: =/etc/pam.d/loka-lock= when an
+  administrator installs one, the reviewed example is
+  =packaging/pam/loka-lock=, and the private service is written to
+  =$XDG_RUNTIME_DIR/loka/pam.d/loka-lock=.
+- *The CSS classes are =.loka-lock-*=* (=.loka-lock-panel=,
+  =.loka-lock-clock=, and the rest), for anybody targeting them from
+  =#:extra-css=.
+- *The GTK application id is =org.jointhefreeworld.loka.lock=*, and the lock
+  log prefix is =loka-lock:=.
+- *Packaging follows*: =default.nix= (=pname=, =mainProgram=, homepage),
+  =guix.scm= (package name, description, homepage), =scripts/install.sh= and
+  =scripts/release.sh= now stage =share/guile/site/3.0/loka=,
+  =share/doc/loka= and =share/licenses/loka=.
+
+*** Added
+
+- *The project banner*: =docs/loka-banner.svg=, drawn in the default theme's
+  own colours, with a rendered =docs/loka-banner.png= for forges that do not
+  inline SVGs.
+- *A rewritten README.org*, longer rather than shorter: features, requirements,
+  installation for Cargo, the installer, Nix and Guix, a one-minute quick
+  start, the complete settings-key table with defaults and ranges, the CSS
+  hooks, the environment table, the PAM order and its verification, the
+  "when no password can be checked" contract, the security model in one place,
+  using loka as a library, a troubleshooting table, the source layout, a
+  migration table, and how to build, test and cut a release.
+
+*** Migration
+
+- Rename the settings file to =~/.config/loka/settings.scm= and change
+  =(use-modules (hasp config))= to =(use-modules (loka config))= and =hasp!= to
+  =loka!=.
+- Rename every =HASP_*= variable in your environment, systemd units and
+  compositor configuration to =LOKA_*=.
+- If you installed the PAM example as =/etc/pam.d/hasp-lock=, install it as
+  =/etc/pam.d/loka-lock= and remove the old file.
+- Reinstall the package: the Scheme modules are now installed under =loka/=,
+  so =(loka config)= is found only if the new tree is staged.
+
+*** Verified
+
+- =cargo fmt --all --check=, =cargo clippy --all-targets -- -D warnings=,
+  =cargo test= (27 unit tests, 10 auth, 6 locker, 5 logind, the two Guile test
+  binaries and 1 doctest), a headless =loka --print-settings --config <file>=
+  run against a staged install, and an =scripts/install.sh --destdir= staging
+  run that reads =(loka config)= back out of the staged tree.
+
 ** v0.3.0
 
 *** Added
 
-- *The lock screen's settings are its own Scheme file.*  =hasp= reads
-  =$XDG_CONFIG_HOME/hasp/settings.scm= (or =--config PATH=) with libguile, in
+- *The lock screen's settings are its own Scheme file.*  =loka= reads
+  =$XDG_CONFIG_HOME/loka/settings.scm= (or =--config PATH=) with libguile, in
   its own process, and needs no shell to evaluate a configuration for it.  A
-  file imports =(hasp config)=, calls =(hasp! #:message "…" #:background "…")=,
+  file imports =(loka config)=, calls =(loka! #:message "…" #:background "…")=,
   and only the options it names change.  An option the language does not know is
   ignored rather than refused, =#f= means "unset", and a missing file means the
   module's defaults.
 - *=--print-settings= prints the resolved settings*, one key per line, and needs
   no display and takes no lock.  A settings file is now testable from a
   terminal, and from a machine with no session:
-  =hasp --print-settings --config ./settings.scm=.
+  =loka --print-settings --config ./settings.scm=.
 - =tests/config.rs=, a =harness = false= test binary, because Guile is global
   and thread-affine: a full settings file, a missing file (the defaults), a
   broken file (an error, with the defaults still available), an unknown option,
-  an unset =#f= value, and a file written against =(hasp theme)= directly.
+  an unset =#f= value, and a file written against =(loka theme)= directly.
 
 *** Changed
 
 - *The user's configuration file is =settings.scm=, not =theme.scm=*; the module
-  it imports is =(hasp config)=, which is a named language over =(hasp theme)=
+  it imports is =(loka config)=, which is a named language over =(loka theme)=
   rather than a second copy of it.  The defaults still live in
-  =scheme/hasp/theme.scm=, and a file that names =(hasp theme)= and calls
+  =scheme/loka/theme.scm=, and a file that names =(loka theme)= and calls
   =configure-lock!= is read the same way, so an existing file only needs the
   import and the new name.
 - *A settings file is evaluated, not loaded.*  The source is read with libguile
@@ -50,23 +118,23 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
   names the file the settings were read from.
 - =--check= reports =settings:= where it used to report =theme:=, with the same
   one-line shape: the file, the background, and the clock format and size.
-- =hasp::theme::scheme_paths=, =config_path=, =load= and =summary= moved to
-  =hasp::settings=, which owns the config path, the scheme directories and the
-  settings file.  =hasp::locker::run= now takes the resolved =Settings=, so the
+- =loka::theme::scheme_paths=, =config_path=, =load= and =summary= moved to
+  =loka::settings=, which owns the config path, the scheme directories and the
+  settings file.  =loka::locker::run= now takes the resolved =Settings=, so the
   file is read before the lock is presented rather than inside it.
-- =(hasp theme)'s =configure-lock!= accepts keys it does not know and ignores
+- =(loka theme)'s =configure-lock!= accepts keys it does not know and ignores
   them, so a newer settings language can carry an option an older installed
   module has never heard of.
 
 *** Packaging
 
-- =default.nix=, =guix.scm= and =scripts/install.sh= install =scheme/hasp= to
-  =share/guile/site/3.0/hasp=, so =(hasp config)= is staged beside
-  =(hasp theme)=.  The release script checks for both files and reads a real
+- =default.nix=, =guix.scm= and =scripts/install.sh= install =scheme/loka= to
+  =share/guile/site/3.0/loka=, so =(loka config)= is staged beside
+  =(loka theme)=.  The release script checks for both files and reads a real
   settings file with the staged binary before the tag.
 
 *** Verified
 
 - =cargo fmt --all=, =cargo clippy --all-targets --offline -- -D warnings=,
   =cargo test --offline=, and a headless
-  =hasp --print-settings --config <file>= run.
+  =loka --print-settings --config <file>= run.

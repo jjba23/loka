@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -9,8 +9,8 @@
 //! A lock screen started by a shell can be handed the theme that shell drew;
 //! a lock screen started by a keybinding or by logind reads its own Scheme.
 //! This module is that second path, and it needs no other program: libguile
-//! evaluates `$XDG_CONFIG_HOME/hasp/settings.scm` (or `--config PATH`),
-//! `(hasp config)` resolves the options, and [`crate::theme::Theme::from_alist`]
+//! evaluates `$XDG_CONFIG_HOME/loka/settings.scm` (or `--config PATH`),
+//! `(loka config)` resolves the options, and [`crate::theme::Theme::from_alist`]
 //! turns them into the types the lock screen draws with.
 //!
 //! A settings file that is missing is not an error: the defaults are what a lock
@@ -18,8 +18,8 @@
 //! caller and the defaults are used, because locking must never be refused
 //! because a colour is wrong.
 //!
-//! The scheme directories are the ones `(hasp theme)` has always been found in;
-//! `(hasp config)` is installed beside it.
+//! The scheme directories are the ones `(loka theme)` has always been found in;
+//! `(loka config)` is installed beside it.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ use crate::theme::Theme;
 
 /// The settings file a lock screen reads when no path is given.
 pub fn default_config_path() -> PathBuf {
-    config_directory().join("hasp/settings.scm")
+    config_directory().join("loka/settings.scm")
 }
 
 /// `$XDG_CONFIG_HOME`, or `~/.config` when it is unset.
@@ -45,7 +45,7 @@ pub fn config_directory() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// The directories `(hasp config)` may live in, most specific first.
+/// The directories `(loka config)` may live in, most specific first.
 ///
 /// Only paths the user or the installer chose.  A relative directory and an
 /// arbitrary build directory are attacker-writable in packaged builds; the
@@ -54,7 +54,7 @@ pub fn config_directory() -> PathBuf {
 pub fn scheme_paths() -> Vec<PathBuf> {
     let mut candidates = Vec::new();
 
-    if let Some(directory) = std::env::var_os("HASP_SCHEME_DIR").filter(|value| !value.is_empty()) {
+    if let Some(directory) = std::env::var_os("LOKA_SCHEME_DIR").filter(|value| !value.is_empty()) {
         candidates.push(PathBuf::from(directory));
     }
 
@@ -109,7 +109,7 @@ impl Settings {
     /// The defaults, and the path they would have been read from.
     ///
     /// These are [`Theme::default`], which `tests/theme.rs` pins against the
-    /// values `scheme/hasp/theme.scm` starts with, so a missing file draws
+    /// values `scheme/loka/theme.scm` starts with, so a missing file draws
     /// exactly what the installed module would have answered.
     pub fn defaults(config: impl Into<PathBuf>) -> Self {
         Self {
@@ -131,7 +131,7 @@ impl Settings {
         }
     }
 
-    /// The alist `(hasp config)` answered, as the lock screen's own types.
+    /// The alist `(loka config)` answered, as the lock screen's own types.
     pub fn from_alist(config: PathBuf, entries: &[(String, SchemeValue)]) -> Self {
         Self {
             config,
@@ -163,7 +163,7 @@ impl Settings {
     pub fn text(&self) -> String {
         let mut text = String::new();
 
-        let _ = writeln!(text, "hasp {}", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(text, "loka {}", env!("CARGO_PKG_VERSION"));
         let _ = writeln!(text, "settings: {}", self.source());
         let _ = writeln!(text, "background: {}", self.theme.background);
         let _ = writeln!(text, "panel: {}", self.theme.panel);
@@ -231,7 +231,7 @@ mod tests {
     fn the_default_config_path_is_under_the_config_directory() {
         let path = default_config_path();
 
-        assert!(path.ends_with("hasp/settings.scm"));
+        assert!(path.ends_with("loka/settings.scm"));
     }
 
     #[test]

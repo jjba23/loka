@@ -1,105 +1,360 @@
-# hasp
+#+title: loka
+#+subtitle: a Wayland lock screen and session authenticator in Rust, GTK 4 and GNU Guile Scheme
+#+author: Josep Bigorra
+#+email: jjbigorra@gmail.com
+#+options: toc:nil
 
-A Wayland lock screen and session authenticator, written in **Rust**, **GTK4**
-and **GNU Guile Scheme**.
+[[file:docs/loka-banner.png]]
 
-A *hasp* is the metal latch a padlock closes through: the small part that makes
-the lock a lock.  This project is that part of the desktop.
+* The short version
 
-## What it does
+#+begin_quote
+*loka* is the latch on your Wayland session: a lock screen the compositor
+itself enforces, that authenticates through the PAM stack your machine already
+has, and that always lets *you* back in.
+#+end_quote
 
-- Takes a real lock.  On a compositor with `ext-session-lock-v1` the compositor
-  owns the surfaces, so nothing can be drawn above them and the session stays
-  locked if hasp dies.  A compositor without the protocol gets one overlay
-  layer surface per output, with the keyboard grabbed exclusively on the
-  primary output.
-- Authenticates with PAM at run time, without linking `libpam`.  It loads the
-  running system's library, because that library owns the module directory and
-  knows the setuid helper those modules execute.  A distribution library is
-  reached from a store-built process by opening its own `DT_NEEDED`
-  dependencies first, so a Nix or Guix hasp still uses the machine's real PAM
-  stack wherever the process's C library is new enough for it.
-- Verifies that stack before covering the screen: every module it requires has
-  to be installed in the loaded library's own module directory, and a
-  `pam_unix` verifier has to have a setuid `unix_chkpwd` it can reach.  "The
+[[https://opensource.org/license/mit][https://img.shields.io/badge/license-MIT-2ea44f.svg]] [[https://github.com/jjba23/loka/blob/trunk/NEWS.org][https://img.shields.io/badge/version-0.3.0-007ec6.svg]] [[https://www.rust-lang.org][https://img.shields.io/badge/rust-1.92-dea584.svg]] [[https://www.gtk.org][https://img.shields.io/badge/GTK-4.18-4a90d9.svg]] [[https://www.gnu.org/software/guile/][https://img.shields.io/badge/GNU_Guile-3.0-e8b84b.svg]] [[https://wayland.app/protocols/ext-session-lock-v1][https://img.shields.io/badge/Wayland-ext--session--lock--v1-6f42c1.svg]] [[https://kernel.org][https://img.shields.io/badge/platform-Linux-2ea44f.svg]]
+
+** What it is
+
+loka is a lock screen and session authenticator for Wayland, written in *Rust*,
+*GTK 4* and *GNU Guile Scheme*.  It is one small program with one job: cover
+your session when you walk away, ask for the password that the machine can
+actually check, and get out of the way when you come back.
+
+Everything a lock needs lives in this one crate — the compositor-enforced
+surfaces and their layer-shell fallback, the PAM conversation, the retry
+policy, the logind triggers, and the Scheme settings file that decides how the
+lock is drawn.  Nothing about it is a panel that can be clicked away.
+
+** Who it is for
+
+- *Wayland users* whose compositor speaks =ext-session-lock-v1= and who want the
+  lock to be the compositor's, not a window's.
+- *People on Nix or Guix* who are tired of lock screens that cannot see the
+  system's PAM stack, and of store builds that silently fail every password.
+- *Tinkerers* who would rather write eight lines of Scheme than click through a
+  settings dialog — and who still want the colours applied without restarting
+  anything.
+- *Shell authors* who need a lock action as a library call, without vendoring a
+  second copy of a lock screen.
+
+** Why you might want it
+
+Because a lock screen has exactly one failure mode that matters: locking its
+owner out.  loka spends most of its design budget on never doing that, and the
+rest on never letting anyone else in.  You can read the whole reasoning below,
+in the section called [[*When no password can be checked][When no password can be checked]].
+
+** A note on the name
+
+The project used to be called =hasp= — a hasp is the metal latch a padlock
+closes through, the small part that makes the lock a lock.  It is now *loka*:
+"world" in Sanskrit, "local" in Esperanto.  Same idea, smaller claim: this is
+the latch on your own little world, the session you keep on that screen.
+
+Upgrading from =hasp=?  Every name that changed is listed in
+[[*Migrating from hasp][Migrating from hasp]]; nothing else about how it behaves
+changed.
+
+* Features
+
+** A lock that is really a lock
+
+- *The compositor owns the surfaces.*  On a compositor with
+  =ext-session-lock-v1= loka asks for a session lock and the compositor draws
+  the lock windows.  Nothing can be placed above them, and the session stays
+  locked even if loka is killed.
+- *A fallback for compositors that lack the protocol.*  A Wayland compositor
+  without =ext-session-lock-v1= gets one overlay layer surface per output, with
+  the keyboard grabbed exclusively on the primary output.  It is honest about
+  what that is: a compatibility overlay, not compositor enforcement.  (X11 has
+  no path at all, and =loka --check= says so.)
+- *The lock is its own process.*  A keybinding, logind, or a shell's idle timer
+  starts =loka --lock=, which starts the lock screen and returns.  The surface
+  never belongs to the program that was running a moment ago.
+- *Hotplug is handled.*  A monitor change queues exactly one rebuild; a rebuild
+  that the rebuild itself caused is dropped; an unlocked session never rebuilds.
+- *A dead locker is replaced.*  If the lock process dies while the session is
+  still locked, the supervisor takes the lock again — up to three times, then it
+  stops rather than loop forever.  If the compositor accepted a lock but no
+  surface ever reached the screen, loka releases the lock and retries once with
+  the CPU renderer instead of leaving the session covered with no way in.
+
+** Authentication you can inspect
+
+- *PAM at run time, no =libpam= link.*  loka loads the running system's library,
+  because that library owns the module directory and knows the setuid helper
+  those modules execute.
+- *Store builds still reach the host stack.*  A distribution library is reached
+  from a Nix- or Guix-built process by opening its own =DT_NEEDED= dependencies
+  first, so a store-built loka uses the machine's real PAM stack wherever the
+  process's C library is new enough for it.
+- *The stack is verified before the screen is covered.*  Every module it
+  requires has to be installed in the loaded library's own module directory, and
+  a =pam_unix= verifier has to have a setuid =unix_chkpwd= it can reach.  "The
   library loaded" is not an answer.
-- Falls back to the host's setuid `unix_chkpwd` when no PAM stack on the
-  machine could check a password — the same credential check `pam_unix` makes —
-  unless `HASP_LOCK_STRICT` is on.  A stack that runs is never bypassed: only
-  one that cannot run at all is.
-- Never traps its owner.  When nothing on the machine can check a password the
-  lock screen says so and unlocks on Enter, space, Escape or a click instead of
-  asking for one; a password screen that keeps answering "authentication is
-  unavailable" becomes that screen too.  `HASP_LOCK_FAIL_CLOSED` refuses to
-  lock in that situation instead.
-- Fails closed otherwise: no username field, one attempt at a time, the
-  password wiped as soon as PAM has seen it, a doubling delay after each
-  refusal, no close button, no click-outside that ends the lock, and no
-  command-line or D-Bus unlock path.
-- Follows logind: `Lock`, `PrepareForSleep(true)` (with a sleep-delay
-  inhibitor until a surface is really up) and the session's `Active=false`.
-- Wears a Scheme settings file: colours, clock and date formats, sizes, copy
-  and extra CSS all come from `(hasp config)`, evaluated in hasp's own process.
+- *=loka --check= tells you everything*, without asking for a password: the
+  library, the stack, the module directory, the helper, and why a candidate was
+  refused.
+- *=loka --test-auth= checks one password in the terminal* and says whether the
+  stack accepted it, refused it, or could not check it at all — the command to
+  reach for when a lock screen will not take a password you know is right.
 
-## Build and run
+** Fails closed, and never traps its owner
 
-Guile 3.0 development files, GTK4, gtk4-layer-shell and pkg-config are needed.
+- *Closed by default:* no username field, one attempt at a time on a worker
+  thread, the password wiped as soon as PAM has seen it, a doubling delay after
+  each refusal (one second up to a 30-second cap), no close button, no
+  click-outside that ends the lock, and no command-line or D-Bus unlock path.
+- *Open when honesty demands it:* when nothing on the machine can check a
+  password, the lock screen says so and unlocks on Enter, space, Escape or a
+  click instead of asking for one.  A password screen whose attempts keep coming
+  back "authentication is unavailable" becomes that screen after two attempts.
+- *For sites that disagree:* ~LOKA_LOCK_STRICT=1~ refuses the =unix_chkpwd=
+  fallback, and ~LOKA_LOCK_FAIL_CLOSED=1~ refuses to lock at all when no
+  password can be checked.
 
-```sh
-cargo build
+** Follows logind
+
+- =Lock=, =PrepareForSleep(true)= and the session's =Active=false= all ask for a
+  lock; a sleep-delay inhibitor is held until a surface is really up, so the
+  machine cannot suspend into the gap between the signal and the lock.
+- Both entry points are also plain library calls, so a shell can use the same
+  triggers it already has (see [[*Using loka as a library][Using loka as a library]]).
+
+** Wears a Scheme settings file
+
+- Colours, clock and date formats, sizes, copy and extra CSS all come from
+  =(loka config)=, evaluated in loka's own process — no shell evaluates a
+  configuration for it.
+- A missing file is the defaults.  A broken file is reported, and the lock
+  screen comes up with the defaults: a colour is never a reason to leave a
+  session unlocked.
+- =loka --print-settings= prints what a settings file really resolves to, with
+  no display and no lock, so a theme is testable from a terminal.
+
+* Requirements
+
+| Requirement | Why you need it |
+|--------------------------------+----------------------------------------------|
+| Rust 1.92 or newer | the crate uses edition 2024 |
+| GTK 4.18 and GLib 2.80 development files | the lock surfaces; the gtk4-rs and gio bindings require those versions |
+| libgtk4-layer-shell 1.2 or newer | the layer-shell fallback, and the session-lock entry points loka calls |
+| GNU Guile 3.0 development files | the settings file is Scheme; the build fails without =guile-3.0.pc= |
+| pkg-config | finds GTK, layer-shell and Guile at build time |
+| Linux-PAM (runtime) | authenticates the session user; its *development* files are optional |
+| A Wayland compositor | with =ext-session-lock-v1= for the real thing, or layer shell for the fallback |
+
+Optional, but useful: =xvfb-run= if you want to run the test suite or
+=loka --check= on a headless machine.
+
+#+begin_tip
+The [[file:manifest.scm][Guix manifest]] and [[file:default.nix][Nix expression]] in this
+repository are a working, versioned list of exactly these inputs.  On Arch,
+=# pacman -S --needed base-devel gtk4 gtk4-layer-shell guile pkgconf pam= gets
+you the same set; elsewhere, use your distribution's development packages for
+those five names.
+#+end_tip
+
+* Installation
+
+** From source with Cargo
+
+#+begin_src sh
+git clone https://github.com/jjba23/loka
+cd loka
+cargo build --release
 cargo test
-cargo run -- --check            # what this machine can do, no password requested
-cargo run -- --print-settings   # the settings a lock screen would draw with
-cargo run -- --test-auth        # check one password here, and say who answered
+#+end_src
+
+The binary lands in =target/release/loka=.  Want to try it from the checkout
+without installing anything?
+
+#+begin_src sh
+cargo run -- --check            # what this machine can do, no password asked
 cargo run -- --lock             # take the lock now
-```
+#+end_src
 
-`--lock-now` presents the lock screen in the foreground; `--lock` starts it as a
-separate process and returns.  `--watch` follows logind in a standalone process
-and starts `--lock` for `Lock`, `PrepareForSleep(true)` and the session's
-`Active=false`.  `--check` prints what this machine can do without asking for a
-password, `--print-settings` prints the settings the lock screen resolved (no
-display, no lock, so a settings file is testable from a terminal), and
-`--test-auth` checks one password in the terminal and says whether the stack
-accepted it, refused it, or could not check it at all — the commands to reach for
-when a lock screen will not take a password one knows is right.  `--config PATH`
-reads a settings file other than the default.  A host shell can run
-`hasp --watch` and `hasp --lock` as programs, or call the same entry points as
-a library (`hasp::locker::lock()` and `hasp::locker::watch()`); neither path
-requires the other project.
+A debug build also finds the Scheme modules in the checkout, so =cargo run=
+works with settings out of the box.
 
-## Install
+** With the installer
 
-```sh
+#+begin_src sh
 scripts/install.sh --prefix=/usr/local
-```
+#+end_src
 
-The installer stages the binary, `(hasp config)`, `(hasp theme)`, the reviewed
-PAM example and the documentation.  It accepts `--destdir` for a distribution
-recipe and `--no-build` when a package build already produced the binary.  A
-standalone Nix expression is in `default.nix`, and `guix.scm`/`manifest.scm`
-provide the Guix package and development shell.  The Guix package needs Rust
-1.92, so build it with the pinned channel: `guix time-machine
---channels=channels.scm -- build -f guix.scm`.
+The installer builds the binary and stages:
 
-Review [[file:packaging/pam/hasp-lock][the PAM example]] before installing it as
-`/etc/pam.d/hasp-lock`; without that file hasp uses a session stack
-(`login`, `system-auth`, `password-auth` or `common-auth`), a private
-`pam_unix` service, or the host's `unix_chkpwd`, in the order described under
-PAM below.
+- =<prefix>/bin/loka=
+- =<prefix>/share/guile/site/3.0/loka/{config,theme}.scm=
+- =<prefix>/share/doc/loka/= — the README, the NEWS and the reviewed PAM example
+- =<prefix>/share/licenses/loka/LICENSE=
 
-## The Scheme settings file
+It accepts =--destdir= for a distribution recipe, =--no-build= when a package
+build already produced the binary, and =--debug= to install the debug profile.
+
+#+begin_warning
+Review [[file:packaging/pam/loka-lock][the PAM example]] before installing it as
+=/etc/pam.d/loka-lock=.  You do not *have* to install it: without that file loka
+borrows a session stack (=login=, =system-auth=, =password-auth= or
+=common-auth=), writes a private =pam_unix= service, or falls back to the host's
+=unix_chkpwd= — in the order described under [[*PAM][PAM]].
+#+end_warning
+
+** Nix
+
+#+begin_src sh
+nix-build -E 'with import <nixpkgs> {}; callPackage ./default.nix {}'
+#+end_src
+
+The expression installs the binary and stages both Scheme modules beside it, and
+runs the test suite under =xvfb-run=.
+
+** Guix
+
+#+begin_src sh
+guix time-machine --channels=channels.scm -- build -f guix.scm
+#+end_src
+
+The pinned channel matters: the package needs Rust 1.92, which is newer than the
+toolchain in most channels.  For a development environment, use the manifest
+instead:
+
+#+begin_src sh
+guix shell -m manifest.scm
+#+end_src
+
+** Check the install
+
+#+begin_src sh
+loka --check
+#+end_src
+
+That prints the settings it found, the presentation path this compositor
+offers, the PAM library and stack it verified, the helper, and whether the lock
+will ask for a password at all — then exits without locking anything.  It is
+the first thing to run on a new machine.
+
+* Quick start
+
+Under a minute, from a fresh clone:
+
+#+begin_src sh
+cargo build --release
+./target/release/loka --print-settings   # the defaults, one key per line
+./target/release/loka --lock             # cover this session
+#+end_src
+
+Type your session password and you are back.  That is the whole program.
+
+Now make it automatic.  A keybinding, in your compositor's own syntax:
+
+#+begin_src conf
+# sway
+bindsym $mod+Escape exec loka --lock
+#+end_src
+
+#+begin_src conf
+# Hyprland
+bind = SUPER, Escape, exec, loka --lock
+#+end_src
+
+#+begin_src conf
+# niri
+Mod+Escape { spawn "loka" "--lock"; }
+#+end_src
+
+An idle timeout, using whatever idle daemon you already run:
+
+#+begin_src sh
+swayidle -w timeout 300 'loka --lock'
+#+end_src
+
+And logind, so the screen locks when the session is left or the machine goes to
+sleep — one long-lived process per session:
+
+#+begin_src conf
+# ~/.config/systemd/user/loka-watch.service
+[Unit]
+Description=loka lock screen watcher (logind)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/loka --watch
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target
+#+end_src
+
+#+begin_src sh
+systemctl --user daemon-reload
+systemctl --user enable --now loka-watch.service
+#+end_src
+
+Most compositors can start it directly instead: ~exec loka --watch~ in sway,
+~exec-once = loka --watch~ in Hyprland, ~spawn-at-startup "loka" "--watch"~ in
+niri.
+
+* Usage
+
+The binary is a handful of verbs.  The verbs are also accepted without the
+leading dashes (=loka check= is =loka --check=).
+
+| Command | What it does |
+|----------------------------+------------------------------------------------|
+| =loka --lock= | Start a lock screen for this session, as a separate process, and return. |
+| =loka --lock-now= | Present the lock screen in this process.  Internal: =--lock= starts the lock process with this, never by hand. |
+| =loka --watch= | Follow logind and lock on =Lock=, =PrepareForSleep(true)= and the session's =Active=false=.  Runs until killed. |
+| =loka --config PATH= | Read the settings file at =PATH= instead of the default.  Also spelled ~--config=PATH~. |
+| =loka --check= | Print how this machine would lock and authenticate, then exit.  Never asks for a password. |
+| =loka --print-settings= | Print the settings a lock screen would use, then exit.  No display, no lock. |
+| =loka --test-auth= | Type a password here and print which stack checked it. |
+| =loka --version=, =-v= | Print the version. |
+| =loka --help=, =-h= | Print the usage message. |
+
+Exit status follows the usual conventions: =0= for success, =1= for a failure
+(=--test-auth= refuses a password, or a lock cannot be presented), and =75=
+(=EXIT_NO_SURFACE=) when a lock was taken but no surface reached the screen —
+the compositor lock has already been released by then, so a supervisor may try
+again.
+
+** The three diagnostics, and when to use them
+
+- =loka --check= — "can this machine lock, and can it check a password?"
+  Presentation, library, stack, modules, helper, strict/fail-closed switches.
+- =loka --print-settings= — "what will the lock screen actually look like?"
+  Every resolved key on its own line, read with libguile, without a display and
+  without taking a lock.  Point =--config= at a file to test it from a terminal.
+- =loka --test-auth= — "why does my password not work?"  It prints the path the
+  lock would use, asks for the password without echoing it, and names the
+  answer: accepted, refused, or not checked at all.
+
+** How --lock finds its lock process
+
+=loka --lock= starts a separate process.  If the caller is a shell that links
+loka as a library and is not itself named =loka=, the executable is found in
+this order: =LOKA_BIN=, then a sibling =loka= beside the caller, then =$PATH=.
+A path given with =--config= is handed on to that process, so both read the same
+file.
+
+* The Scheme settings file
 
 The lock screen's configuration is a Scheme file,
-`$XDG_CONFIG_HOME/hasp/settings.scm` (normally
-`~/.config/hasp/settings.scm`), read by hasp itself with libguile — no shell
-evaluates it.  A file imports the settings language and names what it wants to
-change:
+=$XDG_CONFIG_HOME/loka/settings.scm= (normally =~/.config/loka/settings.scm=),
+read by loka itself with libguile.  No shell evaluates it, and there is no
+settings daemon to restart.
 
-```scheme
-(use-modules (hasp config))
+A file imports the settings language and names only what it wants to change:
 
-(hasp! #:message "Locked by hasp"
+#+begin_src scheme
+(use-modules (loka config))
+
+(loka! #:message "Locked by loka"
        #:prompt "Enter the passphrase"
        #:background "#07090d"
        #:panel "#12161d"
@@ -113,142 +368,307 @@ change:
        #:panel-padding 40
        #:entry-width 420
        #:unavailable-message "This machine cannot check a password. Press Enter to unlock."
-       #:extra-css ".hasp-lock-clock { letter-spacing: 2px; }")
-```
+       #:extra-css ".loka-lock-clock { letter-spacing: 2px; }")
+#+end_src
 
-Every key it can name, and what each one is:
+** Every key, and what it is
 
-| Key | Meaning |
-| --- | --- |
-| `#:message` | The line a monitor other than the primary one shows.  `#:locked-message` is the theme module's spelling of the same key and still works. |
-| `#:prompt` | The line above the password entry on the primary monitor. |
-| `#:unavailable-message` | What a lock that cannot check a password says instead of asking for one. |
-| `#:background` | The colour behind every monitor's surface. |
-| `#:panel` | The colour of the centred panel. |
-| `#:foreground` | The clock, date, prompt and message colour. |
-| `#:error-color` | "Incorrect password." and the other refusals. |
-| `#:clock-format` | A `strftime(3)` format for the clock. |
-| `#:date-format` | A `strftime(3)` format for the date under the clock. |
-| `#:clock-size` | Clock font size, in pixels (`12`–`240`). |
-| `#:date-size` | Date font size, in pixels (`8`–`96`). |
-| `#:panel-radius` | Panel corner radius, in pixels (`0`–`96`). |
-| `#:panel-padding` | Space inside the panel, in pixels (`0`–`128`). |
-| `#:entry-width` | The password entry's minimum width, in pixels (`160`–`1600`). |
-| `#:extra-css` | CSS appended after the generated rules, for what the keys do not name. |
+| Key | Default | Meaning |
+|-----------------------------+---------------------+-------------------------------------------------------|
+| =#:message= | ="Locked"= | The line a monitor other than the primary one shows.  =#:locked-message= is the theme module's spelling of the same key and still works. |
+| =#:prompt= | ="Enter your password"= | The line above the password entry on the primary monitor. |
+| =#:unavailable-message= | ="Authentication is unavailable on this machine. Press Enter or click Unlock."= | What a lock that cannot check a password says instead of asking for one. |
+| =#:background= | ="#0c0e12"= | The colour behind every monitor's surface. |
+| =#:panel= | ="#181b22"= | The colour of the centred panel. |
+| =#:foreground= | ="#eef1f7"= | Clock, date, prompt and message colour. |
+| =#:error-color= | ="#ff8f8f"= | "Incorrect password." and the other refusals. |
+| =#:clock-format= | ="%H:%M"= | A =strftime(3)= format for the clock. |
+| =#:date-format= | ="%A, %d %B"= | A =strftime(3)= format for the date under the clock. |
+| =#:clock-size= | =64= | Clock font size, in pixels (=12=–=240=). |
+| =#:date-size= | =18= | Date font size, in pixels (=8=–=96=). |
+| =#:panel-radius= | =18= | Panel corner radius, in pixels (=0=–=96=). |
+| =#:panel-padding= | =32= | Space inside the panel, in pixels (=0=–=128=). |
+| =#:entry-width= | =320= | The password entry's minimum width, in pixels (=160=–=1600=). |
+| =#:extra-css= | =(empty)= | CSS appended after the generated rules, for what the keys do not name. |
 
-Those are the settings hasp really has: they are the theme it draws with.  There
+Sizes are clamped to those ranges before they reach GTK, so a stray =900= is a
+large clock, not a broken lock screen.
+
+Those are the settings loka really has: they are the theme it draws with.  There
 is deliberately no key for the PAM service or the strict/fail-closed switches —
-the stack is chosen and verified by `hasp --check`, and the environment
+the stack is chosen and verified by =loka --check=, and the environment
 variables below still own that decision, because a lock screen must not be
 talked out of a password by the file it is drawing from.
 
-A key the file does not name keeps its default, `#f` means "unset" (the default
-again), and an option this page does not know is ignored rather than refused, so
-a newer file can carry something an older hasp does not read.  The defaults live
-in `scheme/hasp/theme.scm`; `hasp --print-settings` shows what a file resolved
-to, without a display and without taking a lock:
+** Styling past the keys
 
-```sh
-hasp --print-settings --config ~/.config/hasp/settings.scm
-```
+=#:extra-css= is appended verbatim after the generated stylesheet, and the
+widgets carry stable classes you can target:
 
-Missing, broken, or half-written: none of them ever blocks a lock.  A file that
-is absent means the defaults, and a file that raises is reported (`hasp: could
-not read the settings: Scheme raised an exception: ...`) and the lock screen
-comes up with the defaults — a colour is never a reason to leave a session
-unlocked.  `hasp --lock` hands a path given with `--config` on to the lock
-process it starts, so both read the same file.
+- =.loka-lock= — the lock window itself
+- =.loka-lock-background= — the full-surface colour behind everything
+- =.loka-lock-panel= — the centred panel
+- =.loka-lock-clock=, =.loka-lock-date=, =.loka-lock-message=
+- =.loka-lock-error= — refusals; =.loka-lock-unavailable= — the
+  "this machine cannot check a password" line
+- =.loka-lock-unlock= — the Unlock button
 
-The file is evaluated as a program: the import above is what makes `hasp!`
-available, and `--config` may point anywhere.  A file written against the theme
-module directly — `(use-modules (hasp theme))` and `(configure-lock! #:background
-"#07090d")` — is read the same way, because `(hasp config)` is a named language
-over that module rather than a second copy of it.  0.3.0 renamed the file from
-`theme.scm` to `settings.scm`; see [[file:NEWS.org][NEWS.org]].
+For example:
 
-`HASP_SCHEME_DIR` points the loader at a development or staged module tree
-(debug builds also find the checkout automatically).  A release install looks
-in `<prefix>/share/guile/site/3.0` and `/usr/share/guile/site/3.0`.  The working
-directory is never a module directory.
+#+begin_src scheme
+(use-modules (loka config))
 
-## Environment
+(loka! #:extra-css "
+.loka-lock-panel   { border: 1px solid rgba(238, 241, 247, 0.08); }
+.loka-lock-clock   { font-feature-settings: \"tnum\"; letter-spacing: 2px; }
+.loka-lock-unlock  { border-radius: 999px; padding: 4px 22px; }
+")
+#+end_src
+
+** Missing, broken, or half-written files
+
+None of them ever blocks a lock.
+
+- A file that is *absent* means the defaults.
+- A file that *raises* is reported (=loka: could not read the settings: Scheme
+  raised an exception: ...=) and the lock screen comes up with the defaults.  A
+  colour is never a reason to leave a session unlocked.
+- A key the file does not name keeps its default; =#f= means "unset" (the
+  default again); an option this page does not know is *ignored* rather than
+  refused, so a newer file can carry something an older loka does not read.
+- =loka --lock= hands a path given with =--config= on to the lock process it
+  starts, so both read the same file, and the lock log names the file the
+  settings were read from.
+
+The defaults live in [[file:scheme/loka/theme.scm][=scheme/loka/theme.scm=]];
+=loka --print-settings= shows what a file resolved to:
+
+#+begin_src sh
+loka --print-settings --config ~/.config/loka/settings.scm
+#+end_src
+
+** The config language and the theme module
+
+The file is evaluated as a program: the import above is what makes =loka!=
+available, and =--config= may point anywhere.
+
+- =(loka config)= is the settings *language*: =loka!= changes the options it
+  names and answers what they resolved to, and =loka-settings= is the accessor
+  the Rust side reads.
+- =(loka theme)= is the module underneath: the defaults, the alist, and
+  =configure-lock!=.
+
+A file written against the theme module directly is read the same way, because
+=(loka config)= is a named language over that module rather than a second copy of
+it:
+
+#+begin_src scheme
+(use-modules (loka theme))
+
+(configure-lock! #:background "#07090d"
+                 #:clock-size 88)
+#+end_src
+
+** Where the modules are found
+
+=LOKA_SCHEME_DIR= points the loader at a development or staged module tree
+(debug builds also find the checkout automatically).  A release install looks in
+=<prefix>/share/guile/site/3.0= and =/usr/share/guile/site/3.0=.  The working
+directory is never a module directory — a relative path is attacker-writable in
+a packaged build.
+
+#+begin_tip
+The file is *evaluated*, not passed to Scheme's =load=, so there is no compiled
+copy in =~/.cache/guile= to decide that a file is stale from a one-second
+timestamp.  Save your settings and lock: they apply.
+#+end_tip
+
+* Environment
 
 | Variable | Meaning |
-| --- | --- |
-| `HASP_BIN` | The `hasp` binary `--lock` and `--watch` should start.  Without it, a sibling `hasp` or `$PATH` is used. |
-| `HASP_SCHEME_DIR` | Root of the `(hasp config)` and `(hasp theme)` modules, for development and staged installs. |
-| `HASP_PAM_LIB` | The `libpam` to load, by absolute path.  Reported even when it does not load: a typo here is a configuration error. |
-| `HASP_LOCK_STRICT` | `1`, `true`, `yes` or `on`: PAM or nothing, never `unix_chkpwd`. |
-| `HASP_LOCK_FAIL_CLOSED` | `1`, `true`, `yes` or `on`: refuse to lock at all when no password can be checked, instead of presenting a lock that unlocks without one. |
-| `HASP_LOCK_STATE_FILE` | Where the failed-attempt count is kept. |
-| `HASP_LOCK_READY_FILE` | Internal: written once a surface is actually on screen. |
-| `HASP_LOCK_LIVE_FILE` | Internal: the marker a shell's supervisor uses to restart a locker that died without unlocking. |
+|----------------------------+----------------------------------------------------|
+| =LOKA_BIN= | The =loka= binary =--lock= and =--watch= should start.  Without it, a sibling =loka= or =$PATH= is used. |
+| =LOKA_SCHEME_DIR= | Root of the =(loka config)= and =(loka theme)= modules, for development and staged installs. |
+| =LOKA_PAM_LIB= | The =libpam= to load, by absolute path.  Reported even when it does not load: a typo here is a configuration error. |
+| =LOKA_LOCK_STRICT= | =1=, =true=, =yes= or =on=: PAM or nothing, never =unix_chkpwd=. |
+| =LOKA_LOCK_FAIL_CLOSED= | =1=, =true=, =yes= or =on=: refuse to lock at all when no password can be checked, instead of presenting a lock that unlocks without one. |
+| =LOKA_LOCK_STATE_FILE= | Where the failed-attempt count is kept. |
+| =LOKA_LOCK_READY_FILE= | Internal: written once a surface is actually on screen. |
+| =LOKA_LOCK_LIVE_FILE= | Internal: the marker a shell's supervisor uses to restart a locker that died without unlocking. |
 
-## PAM
+Runtime state lives under =$XDG_RUNTIME_DIR/loka/=: =lock-live=, =lock-ready=,
+=lock-failures= and =pam.d/=.
+
+* PAM
 
 The stack is chosen once, before the screen is covered:
 
-1. an administrator's `/etc/pam.d/hasp-lock`, if present, is authoritative;
-2. otherwise a session stack: `login`, then `system-auth` and `password-auth`
-   (the RHEL spelling), then `common-auth` (Debian and Arch keep the greeter
-   policy there), looked for in `/etc/pam.d`, `/usr/lib/pam.d` and the other
+1. an administrator's =/etc/pam.d/loka-lock=, if present, is authoritative;
+2. otherwise a session stack: =login=, then =system-auth= and =password-auth=
+   (the RHEL spelling), then =common-auth= (Debian and Arch keep the greeter
+   policy there), looked for in =/etc/pam.d=, =/usr/lib/pam.d= and the other
    directories the loaded library names;
-3. otherwise a private `pam_unix` service hasp writes to
-   `$XDG_RUNTIME_DIR/hasp/pam.d/hasp-lock` (directories `0700`, file `0600`, no
+3. otherwise a private =pam_unix= service loka writes to
+   =$XDG_RUNTIME_DIR/loka/pam.d/loka-lock= (directories =0700=, file =0600=, no
    symlinks, every component owned by the session user);
-4. otherwise the host's setuid `unix_chkpwd`, if one is installed and
-   trustworthy and `HASP_LOCK_STRICT` is off;
+4. otherwise the host's setuid =unix_chkpwd=, if one is installed and
+   trustworthy and =LOKA_LOCK_STRICT= is off;
 5. otherwise nothing, and the lock screen unlocks without a password (or
-   refuses to lock, with `HASP_LOCK_FAIL_CLOSED`).
+   refuses to lock, with =LOKA_LOCK_FAIL_CLOSED=).
 
 Whichever of those wins has to be *verified*, because PAM can start a stack it
 cannot then run.  A stack is only accepted when
 
-- the loaded `libpam` starts it, and
-- every module it requires for `auth` and `account` is installed in that
+- the loaded =libpam= starts it, and
+- every module it requires for =auth= and =account= is installed in that
   library's own module directory (read from the library's bytes, so a
-  `/nix/store/...-linux-pam/lib/security` build is not confused with
-  `/usr/lib64/security`), and
-- a `pam_unix` verifier has a helper it can reach: the `unix_chkpwd` path its
+  =/nix/store/...-linux-pam/lib/security= build is not confused with
+  =/usr/lib64/security=), and
+- a =pam_unix= verifier has a helper it can reach: the =unix_chkpwd= path its
   own build baked in, or a setuid-root module, or a readable shadow entry.
 
-`hasp --check` prints all of it — the library, the stack, the module directory,
+A module marked =optional= that is not installed is skipped with a note instead
+of failing the stack — but a stack that names no module which has to check a
+password is refused, because it cannot be the thing that answers.
+
+=loka --check= prints all of it — the library, the stack, the module directory,
 the helper, why a candidate was refused — and never asks for a password.
-`hasp --test-auth` checks one password in the terminal and says whether the
-stack accepted it, refused it, or could not check it at all.
 
-The private stack exists because a store-built binary (Nix, Guix) links its own
-C library, so the host `libpam` cannot always be loaded into it: that library
-may want the host's `libaudit` and `libeconf`, which the store's loader does not
-search.  hasp opens those dependencies itself, from the object's own
-`DT_NEEDED` entries, so the host stack is used whenever the running C library is
-new enough for it.  When it is not, the store's own `pam_unix` is the one that
-runs, and its helper is the store's `unix_chkpwd` — not setuid, so every
-password would come back "authentication is unavailable".  That is exactly what
-the verification above detects, and why the host's `unix_chkpwd` is asked
-directly: it is the same credential check `pam_unix` makes, through the one
-helper every distribution installs for this purpose.
+** Why there is a private stack at all
 
-## When no password can be checked
+A store-built binary (Nix, Guix) links its own C library, so the host =libpam=
+cannot always be loaded into it: that library may want the host's =libaudit= and
+=libeconf=, which the store's loader does not search.  loka opens those
+dependencies itself, from the object's own =DT_NEEDED= entries, so the host stack
+is used whenever the running C library is new enough for it.
 
-A lock that nobody can open is a brick, not a lock.  If the preflight finds
-nothing that can check this session's password, the lock screen still covers the
-session, still takes the compositor's lock, and explains the situation instead
-of asking for a password: Enter, space, Escape or the Unlock button ends it.
-Nothing unlocks on its own, and nothing about the session lock changes.
+When it is not, the store's own =pam_unix= is the one that runs, and its helper
+is the store's =unix_chkpwd= — not setuid, so every password would come back
+"authentication is unavailable".  That is exactly what the verification above
+detects, and why the host's =unix_chkpwd= is asked directly: it is the same
+credential check =pam_unix= makes, through the one helper every distribution
+installs for this purpose.
+
+** Installing the reviewed policy
+
+[[file:packaging/pam/loka-lock][=packaging/pam/loka-lock=]] is an optional, reviewed stack
+that throttles guesses with =pam_faillock=, so the delay survives a restarted
+UI process:
+
+#+begin_src sh
+sudo install -Dm644 packaging/pam/loka-lock /etc/pam.d/loka-lock
+#+end_src
+
+Read it first.  It is policy, not configuration: it decides what "authenticated"
+means on your machine, and it should match the distribution's own stack.
+
+* When no password can be checked
+
+A lock that nobody can open is a brick, not a lock.
+
+If the preflight finds nothing that can check this session's password, the lock
+screen still covers the session, still takes the compositor's lock, and explains
+the situation instead of asking for a password: Enter, space, Escape or the
+Unlock button ends it.  Nothing unlocks on its own, and nothing about the session
+lock changes.
 
 A password screen whose attempts keep coming back "authentication is
 unavailable" becomes that screen after two attempts: the answer does not depend
 on what was typed, so asking again would only keep the owner out.  The lock log
 says so, and the failure counter is cleared.
 
-`HASP_LOCK_FAIL_CLOSED=1` (or `HASP_LOCK_STRICT=1`) is for sites that would
-rather not lock at all than lock without a password: hasp then refuses to cover
+~LOKA_LOCK_FAIL_CLOSED=1~ (or ~LOKA_LOCK_STRICT=1~) is for sites that would
+rather not lock at all than lock without a password: loka then refuses to cover
 the session and logs why.
 
-## Layout
+#+begin_quote
+This is the difference between a lock screen and a hostage situation.  If your
+threat model prefers the hostage, both switches are one environment variable
+away — and =loka --check= always tells you which of the two machines you are
+sitting in front of.
+#+end_quote
 
-```
+* Security model
+
+What loka guarantees, in one place:
+
+- *No unlock path but authentication.*  No D-Bus method, no command-line flag, no
+  close button, no Escape while a password is being asked, no click-outside that
+  ends the lock.  The only ways out are a verified password, or the deliberate
+  passwordless screen described above.
+- *One attempt at a time.*  Submissions are refused while one is in flight or
+  while the backoff is running, and the authoritative guard lives outside the
+  widget.
+- *The password does not linger.*  It is wiped as soon as PAM has seen it, and
+  PAM's own conversation responses are wiped before they are freed.
+- *Guesses get slower, across restarts.*  The failure count is kept on disk, so
+  killing the lock process does not buy a free attempt: the delay doubles from
+  one second to a 30-second cap.
+- *The lock survives the locker.*  With =ext-session-lock-v1= the compositor owns
+  the session lock; a dead locker does not hand the session back, and the
+  supervisor replaces it.
+- *A lock that cannot be shown is released.*  A compositor lock with no surface
+  for two seconds is released and reported (=75=), rather than leaving the
+  compositor's "locked, no surface" background covering the session.
+- *A stack that runs is never bypassed.*  =pam_faillock= and a locked or expired
+  account are final answers.  The =unix_chkpwd= fallback is only consulted when
+  no stack on the machine could run at all.
+
+What it does not claim:
+
+- The layer-shell fallback is a *compatibility overlay*.  It grabs the keyboard
+  exclusively on the primary output, but only =ext-session-lock-v1= is
+  compositor-enforced.  =loka --check= tells you which one you have.
+- loka is a Wayland program.  There is no X11 path, and it will not pretend.
+
+* Using loka as a library
+
+A host shell can run =loka --watch= and =loka --lock= as programs, or call the
+same entry points as a library:
+
+#+begin_src rust
+// A lock action, an idle timeout, or a compositor keybinding.
+loka::locker::lock();
+
+// Follow logind from inside a shell's own process.
+loka::locker::watch_logind();
+
+// Hand the lock process the settings file this shell resolved.
+loka::locker::use_config(path);
+
+// Read a settings file without a display (the Scheme boundary, in safe Rust).
+let settings = loka::settings::load(&path)?;
+
+// Or present the lock in this process, with settings already resolved.
+loka::locker::run(settings);
+#+end_src
+
+Neither path requires the other program.  [[https://github.com/jjba23/whelk][whelk]] links loka as a
+path dependency and calls =loka::locker= for its lock action, idle timeout and
+logind triggers; the shell keeps no lock code of its own.  Packaging a whelk
+build now needs the =loka= binary installed beside it (or =LOKA_BIN= set),
+because the lock must be a separate process.
+
+* Troubleshooting
+
+| Symptom | Try this |
+|-------------------------------------+---------------------------------------------|
+| Nothing happens when I lock | =loka --check= — the presentation line says whether this compositor can be covered at all |
+| "Incorrect password" for a password I know is right | =loka --test-auth= — it names the stack and says whether it refused or could not check |
+| The lock screen says authentication is unavailable | =loka --check= — read the =loaded:=, =service:=, =helper:= lines and the probe notes |
+| My settings are ignored | =loka --print-settings --config PATH= — and remember a broken file is reported, then replaced by the defaults |
+| =(loka config)= cannot be found | Set =LOKA_SCHEME_DIR= to the tree holding =loka/config.scm= |
+| The lock screen is blank on this compositor | It will have exited =75= after two seconds; check the lock log, then try a different =GSK_RENDERER= |
+| "could not find loka to start the lock screen; set LOKA_BIN" | A shell without a sibling =loka= binary: point =LOKA_BIN= at it |
+
+The lock process logs to standard error, so a session started from a terminal or
+a systemd user unit keeps a record.  Everything it says is a sentence about a
+decision, not a code: "not locking: ...", "the lock screen died while the
+session was locked; taking the lock again".
+
+* Layout
+
+#+begin_src text
 src/auth.rs      PAM, the verified capability, the helper fallback, the per-user service
 src/elf.rs       the DT_NEEDED entries of a library, so a store build can load a host one
 src/policy.rs    retry delay, submission and give-up policy, no UI
@@ -258,18 +678,106 @@ src/settings.rs  --config, the scheme paths, and the settings file read into The
 src/theme.rs     the Rust theme model and the CSS it generates
 src/guile.rs     the reviewed Guile runtime boundary
 src/report.rs    --check
-scheme/hasp/config.scm   the settings language a settings file imports
-scheme/hasp/theme.scm    the defaults, and the alist both modules answer with
-packaging/pam/hasp-lock   optional reviewed PAM stack (pam_faillock + pam_unix)
-```
+scheme/loka/config.scm   the settings language a settings file imports
+scheme/loka/theme.scm    the defaults, and the alist both modules answer with
+packaging/pam/loka-lock   optional reviewed PAM stack (pam_faillock + pam_unix)
+docs/loka-banner.svg     the project banner (docs/loka-banner.png for forges)
+tests/                   auth, config, locker, logind, theme
+#+end_src
 
-## Used by whelk
+Every module starts with a commentary block explaining the decision it owns.
+The comments are the design document; if one stops being true, it is a bug.
 
-whelk links hasp as a path dependency and calls `hasp::locker` for its lock
-action, idle timeout and logind triggers.  The shell keeps no lock code of its
-own.  Packaging a whelk build now needs the `hasp` binary installed beside it
-(or `HASP_BIN` set), because the lock must be a separate process.
+* Migrating from hasp
 
-## License
+The project is the same program under a new name.  If you are coming from
+=hasp=, this is the complete list of what to change:
 
-MIT.  Copyright © Josep Bigorra.
+| =hasp= | =loka= |
+|---------------------------------------+---------------------------------------------|
+| =hasp= (binary, crate, =loka::= prefix) | =loka= |
+| =(hasp config)=, =(hasp theme)= | =(loka config)=, =(loka theme)= |
+| =hasp!=, =hasp-settings= | =loka!=, =loka-settings= |
+| =~/.config/hasp/settings.scm= | =~/.config/loka/settings.scm= |
+| =HASP_BIN=, =HASP_SCHEME_DIR=, =HASP_PAM_LIB= | =LOKA_BIN=, =LOKA_SCHEME_DIR=, =LOKA_PAM_LIB= |
+| =HASP_LOCK_STRICT=, =HASP_LOCK_FAIL_CLOSED= | =LOKA_LOCK_STRICT=, =LOKA_LOCK_FAIL_CLOSED= |
+| =HASP_LOCK_STATE_FILE= and the =_READY_= / =_LIVE_= files | =LOKA_LOCK_STATE_FILE= and the =LOKA_LOCK_READY_FILE= / =LOKA_LOCK_LIVE_FILE= |
+| =/etc/pam.d/hasp-lock= | =/etc/pam.d/loka-lock= |
+| =$XDG_RUNTIME_DIR/hasp/= | =$XDG_RUNTIME_DIR/loka/= |
+| =.hasp-lock-*= CSS classes | =.loka-lock-*= CSS classes |
+| =org.jointhefreeworld.hasp.lock= | =org.jointhefreeworld.loka.lock= |
+
+A settings file needs two edits — the import and the procedure name:
+
+#+begin_src diff
+- (use-modules (hasp config))
+- (hasp! #:background "#07090d")
++ (use-modules (loka config))
++ (loka! #:background "#07090d")
+#+end_src
+
+Then move the file to =~/.config/loka/settings.scm=, install the new binary,
+and delete the old PAM service if you had installed it.  The settings language
+itself did not change.
+
+* Contributing
+
+Yes, please.  This is a small, opinionated program with a large surface area of
+dangerous edge cases, and every one of them was found by somebody staring at a
+machine that would not unlock.
+
+- *Found a bug?*  Open an issue.  The single most useful thing you can attach is
+  the output of =loka --check= (it never contains a password) and, if the
+  problem is a refused password, whether =loka --test-auth= agrees.
+- *Have a patch?*  Send a pull request, or ask on the issue tracker if you would
+  rather send mail.  Small, focused patches are easiest to review; a patch that
+  changes a decision should also change the comment that explains it.
+- *Unsure?*  Open an issue with the question.  Questions about how the PAM
+  fallback or the passwordless screen ought to behave are the most valuable
+  kind, because they are the parts where a wrong answer locks somebody out.
+
+** Building and testing
+
+#+begin_src sh
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test
+#+end_src
+
+- The suite needs no display: the surface logic is factored into pure functions
+  (=RebuildState=, =recovery_action=, =presentation_blocker=,
+  =retry_delay_ms=) that are tested without a compositor.
+- The Scheme tests (=tests/theme.rs=, =tests/config.rs=) are ~harness = false~
+  binaries with their own =main=, because Guile is global and thread-affine and
+  libtest runs tests on worker threads.
+- =loka --print-settings --config FILE= is the end-to-end check for the Scheme
+  boundary: no display, no lock, and the file's value has to come back out.
+
+** Cutting a release
+
+#+begin_src sh
+scripts/release.sh check          # Cargo.toml and default.nix agree on a version
+scripts/release.sh set-version X.Y.Z
+scripts/release.sh verify         # fmt, clippy, tests, install smoke test, Nix and Guix when present
+scripts/release.sh publish        # tag, tarball, checksum, GitHub release
+#+end_src
+
+=publish= pushes the branch and the tag, which is why it is a separate,
+explicit command.
+
+** House rules
+
+Be kind, assume good faith, and remember that the person reading your patch is
+running it on the only machine they have.  Reported security issues are welcome
+and will be treated as bugs of the highest priority.
+
+* License
+
+MIT.  See [[file:LICENSE][LICENSE]] for the full text.
+
+#+begin_quote
+Copyright © Josep Bigorra.
+#+end_quote
+
+loka is free software: use it, read it, change it, ship it.  If it keeps your
+session safe, that is the whole point.

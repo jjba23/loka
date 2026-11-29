@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -7,13 +7,13 @@
 //! The lock's look, as Scheme hands it over.
 //!
 //! The defaults in [`Theme::default`] are the same values
-//! `scheme/hasp/theme.scm` starts with; the Scheme module is the authority and
+//! `scheme/loka/theme.scm` starts with; the Scheme module is the authority and
 //! the Rust copy is what a machine without a readable module still draws.  A
 //! test pins the two together, so a default changed on one side cannot drift
 //! silently on the other.
 //!
-//! A user's `$XDG_CONFIG_HOME/hasp/settings.scm` imports `(hasp config)` and
-//! calls `hasp!`; only the keys it names change.  [`crate::settings`] is where
+//! A user's `$XDG_CONFIG_HOME/loka/settings.scm` imports `(loka config)` and
+//! calls `loka!`; only the keys it names change.  [`crate::settings`] is where
 //! that file is read, and this module is the type it resolves to.
 
 use crate::guile::SchemeValue;
@@ -133,34 +133,34 @@ impl Theme {
     pub fn css(&self) -> String {
         format!(
             "\
-.hasp-lock-background {{
+.loka-lock-background {{
     background-color: {background};
 }}
-.hasp-lock-panel {{
+.loka-lock-panel {{
     padding: {padding}px;
     border-radius: {radius}px;
     background-color: {panel};
 }}
-.hasp-lock-clock {{
+.loka-lock-clock {{
     font-size: {clock_size}px;
     font-weight: 300;
     color: {foreground};
 }}
-.hasp-lock-date {{
+.loka-lock-date {{
     font-size: {date_size}px;
     color: {foreground};
     opacity: 0.72;
 }}
-.hasp-lock-message {{
+.loka-lock-message {{
     margin-top: 8px;
     color: {foreground};
     opacity: 0.82;
 }}
-.hasp-lock-error {{
+.loka-lock-error {{
     color: {error};
     min-height: 24px;
 }}
-.hasp-lock-unavailable {{
+.loka-lock-unavailable {{
     color: {error};
 }}
 {extra}",
@@ -218,6 +218,6 @@ mod tests {
 
         assert!(css.contains("background-color: #0c0e12;"));
         assert!(css.contains("font-size: 64px;"));
-        assert!(css.contains(".hasp-lock-error"));
+        assert!(css.contains(".loka-lock-error"));
     }
 }

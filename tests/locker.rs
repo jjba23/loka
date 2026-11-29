@@ -1,4 +1,4 @@
-// hasp -- a Wayland shell written in Rust, GTK4 and GNU Guile Scheme
+// loka -- a Wayland shell written in Rust, GTK4 and GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -7,7 +7,7 @@
 // `locker_rebuild`/`queue_session_rebuild` flags are one small state machine,
 // and every transition here is one a monitor change can hit.
 
-use hasp::locker::{
+use loka::locker::{
     EXIT_NO_SURFACE, RebuildState, Recovery, presentation_blocker, recovery_action,
 };
 

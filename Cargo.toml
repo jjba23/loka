@@ -1,11 +1,11 @@
-# hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+# loka -- a lock screen and session authenticator written in Rust, GTK4 and
 # GNU Guile Scheme
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 [package]
-name = "hasp"
+name = "loka"
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.92"
@@ -14,11 +14,11 @@ description = "A Wayland lock screen and session authenticator in Rust and GNU G
 publish = false
 
 [lib]
-name = "hasp"
+name = "loka"
 path = "src/lib.rs"
 
 [[bin]]
-name = "hasp"
+name = "loka"
 path = "src/main.rs"
 
 [dependencies]

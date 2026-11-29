@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+# loka -- a lock screen and session authenticator written in Rust, GTK4 and
 # GNU Guile Scheme
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 #
-# Install hasp under a prefix without a package manager.  A distribution
+# Install loka under a prefix without a package manager.  A distribution
 # recipe can use the same staging shape with --destdir.
 set -euo pipefail
 unset CDPATH
@@ -70,13 +70,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ $build -eq 1 ]]; then
-  cargo build --locked --bin hasp
-  [[ $debug -eq 1 ]] || cargo build --locked --release --bin hasp
+  cargo build --locked --bin loka
+  [[ $debug -eq 1 ]] || cargo build --locked --release --bin loka
 fi
 
 profile=release
 [[ $debug -eq 1 ]] && profile=debug
-binary=$root/target/$profile/hasp
+binary=$root/target/$profile/loka
 
 [[ -x "$binary" ]] || {
   printf 'install: %s is missing; run without --no-build first\n' "$binary" >&2
@@ -89,17 +89,17 @@ else
   root=$prefix
 fi
 
-install -Dm755 "$binary" "$root/bin/hasp"
+install -Dm755 "$binary" "$root/bin/loka"
 install -d "$root/share/guile/site/3.0"
-cp -R "$PWD/scheme/hasp" "$root/share/guile/site/3.0/hasp"
-install -Dm644 "$PWD/packaging/pam/hasp-lock" \
-  "$root/share/doc/hasp/pam/hasp-lock"
-install -Dm644 "$PWD/README.org" "$root/share/doc/hasp/README.org"
-install -Dm644 "$PWD/NEWS.org" "$root/share/doc/hasp/NEWS.org"
-install -Dm644 "$PWD/LICENSE" "$root/share/licenses/hasp/LICENSE"
+cp -R "$PWD/scheme/loka" "$root/share/guile/site/3.0/loka"
+install -Dm644 "$PWD/packaging/pam/loka-lock" \
+  "$root/share/doc/loka/pam/loka-lock"
+install -Dm644 "$PWD/README.org" "$root/share/doc/loka/README.org"
+install -Dm644 "$PWD/NEWS.org" "$root/share/doc/loka/NEWS.org"
+install -Dm644 "$PWD/LICENSE" "$root/share/licenses/loka/LICENSE"
 
-printf 'installed hasp to %s\n' "$root/bin/hasp"
-printf 'installed (hasp config) and (hasp theme) to %s\n' \
-  "$root/share/guile/site/3.0/hasp"
-printf 'the PAM example is %s; review it before installing it as /etc/pam.d/hasp-lock\n' \
-  "$root/share/doc/hasp/pam/hasp-lock"
+printf 'installed loka to %s\n' "$root/bin/loka"
+printf 'installed (loka config) and (loka theme) to %s\n' \
+  "$root/share/guile/site/3.0/loka"
+printf 'the PAM example is %s; review it before installing it as /etc/pam.d/loka-lock\n' \
+  "$root/share/doc/loka/pam/loka-lock"

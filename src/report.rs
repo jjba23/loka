@@ -1,10 +1,10 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! What `hasp --check` prints, and what a shell's own check reports.
+//! What `loka --check` prints, and what a shell's own check reports.
 //!
 //! Nothing here asks for a password or takes a lock.  It reads the same
 //! decisions the lock screen will make: which PAM library loads and can run
@@ -21,7 +21,7 @@ use crate::{locker, settings};
 pub fn text(config: &Path) -> String {
     let mut report = String::new();
 
-    let _ = writeln!(report, "hasp {}", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(report, "loka {}", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(
         report,
         "user: {}",

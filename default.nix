@@ -1,4 +1,4 @@
-# hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+# loka -- a lock screen and session authenticator written in Rust, GTK4 and
 # GNU Guile Scheme
 #
 # SPDX-License-Identifier: MIT
@@ -22,7 +22,7 @@
 }:
 
 rustPlatform.buildRustPackage (finalAttrs: {
-  pname = "hasp";
+  pname = "loka";
   version = "0.3.0";
 
   src = lib.cleanSourceWith {
@@ -79,19 +79,19 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   postInstall = ''
     install -d $out/share/guile/site/3.0
-    cp -R $src/scheme/hasp $out/share/guile/site/3.0/hasp
-    install -Dm644 $src/packaging/pam/hasp-lock \
-      $out/share/doc/hasp/pam/hasp-lock
-    install -Dm644 $src/README.org $out/share/doc/hasp/README.org
-    install -Dm644 $src/NEWS.org $out/share/doc/hasp/NEWS.org
-    install -Dm644 $src/LICENSE $out/share/licenses/hasp/LICENSE
+    cp -R $src/scheme/loka $out/share/guile/site/3.0/loka
+    install -Dm644 $src/packaging/pam/loka-lock \
+      $out/share/doc/loka/pam/loka-lock
+    install -Dm644 $src/README.org $out/share/doc/loka/README.org
+    install -Dm644 $src/NEWS.org $out/share/doc/loka/NEWS.org
+    install -Dm644 $src/LICENSE $out/share/licenses/loka/LICENSE
   '';
 
   meta = with lib; {
     description = "Wayland lock screen and session authenticator in Rust and Guile Scheme";
-    homepage = "https://github.com/jjba23/hasp";
+    homepage = "https://github.com/jjba23/loka";
     license = licenses.mit;
     platforms = platforms.linux;
-    mainProgram = "hasp";
+    mainProgram = "loka";
   };
 })

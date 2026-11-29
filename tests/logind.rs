@@ -1,4 +1,4 @@
-// hasp -- a lock screen and session authenticator written in Rust, GTK4 and
+// loka -- a lock screen and session authenticator written in Rust, GTK4 and
 // GNU Guile Scheme
 //
 // SPDX-License-Identifier: MIT
@@ -7,7 +7,7 @@
 //! The signal payloads logind sends, and what each one may do.
 
 use gtk4::glib;
-use hasp::logind::{MANAGER_INTERFACE, PROPERTIES_INTERFACE, SESSION_INTERFACE, Trigger, trigger};
+use loka::logind::{MANAGER_INTERFACE, PROPERTIES_INTERFACE, SESSION_INTERFACE, Trigger, trigger};
 
 fn variant(variant_type: &str, text: &str) -> glib::Variant {
     let variant_type = glib::VariantTy::new(variant_type).expect("known variant type");
