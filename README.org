@@ -14,7 +14,7 @@ itself enforces, that authenticates through the PAM stack your machine already
 has, and that always lets *you* back in.
 #+end_quote
 
-[[https://opensource.org/license/mit][https://img.shields.io/badge/license-MIT-2ea44f.svg]] [[https://github.com/jjba23/loka/blob/trunk/NEWS.org][https://img.shields.io/badge/version-0.3.0-007ec6.svg]] [[https://www.rust-lang.org][https://img.shields.io/badge/rust-1.92-dea584.svg]] [[https://www.gtk.org][https://img.shields.io/badge/GTK-4.18-4a90d9.svg]] [[https://www.gnu.org/software/guile/][https://img.shields.io/badge/GNU_Guile-3.0-e8b84b.svg]] [[https://wayland.app/protocols/ext-session-lock-v1][https://img.shields.io/badge/Wayland-ext--session--lock--v1-6f42c1.svg]] [[https://kernel.org][https://img.shields.io/badge/platform-Linux-2ea44f.svg]]
+[[https://opensource.org/license/mit][https://img.shields.io/badge/license-MIT-2ea44f.svg]] [[https://github.com/jjba23/loka/blob/trunk/NEWS.org][https://img.shields.io/badge/version-0.4.0-007ec6.svg]] [[https://www.rust-lang.org][https://img.shields.io/badge/rust-1.92-dea584.svg]] [[https://www.gtk.org][https://img.shields.io/badge/GTK-4.18-4a90d9.svg]] [[https://www.gnu.org/software/guile/][https://img.shields.io/badge/GNU_Guile-3.0-e8b84b.svg]] [[https://wayland.app/protocols/ext-session-lock-v1][https://img.shields.io/badge/Wayland-ext--session--lock--v1-6f42c1.svg]] [[https://kernel.org][https://img.shields.io/badge/platform-Linux-2ea44f.svg]]
 
 ** What it is
 

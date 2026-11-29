@@ -8,13 +8,14 @@ release under what was added, changed or fixed.
 
 This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioning]].
 
-*[Unreleased]
+* Releases
 
-** The rebrand: hasp is now loka
+** v0.4.0
 
-The program is the same, under a name that says what it guards.  Everything a
-user or a packager can type, import or set has moved; nothing about the
-behaviour, the settings language or the security model changed.
+The rebrand: =hasp= is now =loka=.  The program is the same, under a name that
+says what it guards.  Everything a user or a packager can type, import or set
+has moved; nothing about the behaviour, the settings language or the security
+model changed.
 
 *** Changed
 
