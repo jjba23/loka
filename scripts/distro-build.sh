@@ -22,6 +22,10 @@ unset CDPATH
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 root=$PWD
 out=$root/dist/containers
+# The cargo registry and the rustup toolchain are the same for every project
+# and every distribution, so they live in the user cache rather than in each
+# checkout's dist/ directory.
+cache=${DISTRO_BUILD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/distro-build}
 
 pkg=loka
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
@@ -288,7 +292,7 @@ run_distro() {
     -e DEPS="$(deps_of "$distro")" -e VOID_RUNTIME="$deps_void_runtime" \
     -v "$root:/src:ro" -v "$dir/work:/work" -v "$dir/artifacts:/out" \
     -v "$dir/run.sh:/run.sh:ro" \
-    -v "$out/cache/cargo:/opt/cargo" -v "$out/cache/rustup:/opt/rustup" \
+    -v "$cache/cargo:/opt/cargo" -v "$cache/rustup:/opt/rustup" \
     -w /work "$image" bash /run.sh 2>&1 | tee "$dir/build.log" || status=$?
 
   if [[ $status -eq 0 ]]; then
@@ -340,7 +344,7 @@ for name in "${selected[@]}"; do
   image_of "$name" >/dev/null
 done
 
-mkdir -p "$out" "$out/cache/cargo" "$out/cache/rustup"
+mkdir -p "$out" "$cache/cargo" "$cache/rustup"
 
 failed=()
 for name in "${selected[@]}"; do
