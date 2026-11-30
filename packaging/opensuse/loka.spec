@@ -16,7 +16,7 @@
 #
 
 Name:           loka
-Version:        0.5.4
+Version:        0.5.5
 Release:        0
 Summary:        Wayland lock screen and session authenticator in Rust and GNU Guile Scheme
 License:        MIT
@@ -105,6 +105,8 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/loka
 
 %changelog
+* Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.5
+- The release logic is one ritual, the same in every project: `maak release' writes the copies, the notes, the commit, the tag, the push and the release on the forge.
 * Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.4
 - Continuous integration: every pull request now runs the suite on Byggsteg
 
