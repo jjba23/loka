@@ -1,3 +1,9 @@
+loka (0.5.4-1) unstable; urgency=medium
+
+  * Continuous integration: every pull request now runs the suite on Byggsteg.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 30 Nov 2026 13:24:40 +0100
+
 loka (0.5.3-1) unstable; urgency=medium
 
   * The badges under badges/ are the crystal-glass set of ggg 2.4.0.

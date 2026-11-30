@@ -26,7 +26,7 @@
 (define-public loka
   (package
     (name "loka")
-    (version "0.5.3")
+    (version "0.5.4")
     (source
      (local-file %source-dir
                  #:recursive? #t

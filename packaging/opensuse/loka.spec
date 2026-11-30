@@ -16,7 +16,7 @@
 #
 
 Name:           loka
-Version:        0.5.3
+Version:        0.5.4
 Release:        0
 Summary:        Wayland lock screen and session authenticator in Rust and GNU Guile Scheme
 License:        MIT
@@ -105,6 +105,9 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/loka
 
 %changelog
+* Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.4
+- Continuous integration: every pull request now runs the suite on Byggsteg
+
 * Mon Nov 30 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.3
 - The badges are the crystal-glass set of ggg 2.4.0
 * Sun Nov 29 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.5.2

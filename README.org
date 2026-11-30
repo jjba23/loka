@@ -263,10 +263,10 @@ sudo apt install build-essential cargo rustc pkg-config libgtk-4-dev \
                  libpam0g-dev xvfb dbus
 
 ln -s packaging/debian debian
-dpkg-buildpackage -b -uc -us        # -> ../loka_0.5.3-1_amd64.deb
+dpkg-buildpackage -b -uc -us        # -> ../loka_0.5.4-1_amd64.deb
 rm debian
 
-sudo apt install ../loka_0.5.3-1_amd64.deb
+sudo apt install ../loka_0.5.4-1_amd64.deb
 #+end_src
 
 Debian 13 (stable) ships gtk4-layer-shell 1.0.4, and loka calls the session-lock
