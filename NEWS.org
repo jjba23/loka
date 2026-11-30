@@ -10,6 +10,12 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.5.3 (2026-11-30)
+
+*** Changed
+
+- The badges under =badges/= are the crystal-glass set of ggg 2.4.0.
+
 ** v0.5.2 (2026-11-29)
 
 *** Verified
