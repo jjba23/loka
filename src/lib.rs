@@ -35,13 +35,17 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod auth;
+pub mod battery;
+pub mod blur;
 pub mod compliance;
 pub mod elf;
 pub mod guile;
 pub mod locker;
 pub mod logind;
+pub mod mpris;
 pub mod policy;
 pub mod report;
 pub mod settings;
 pub mod sources;
 pub mod theme;
+pub mod weather;

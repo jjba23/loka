@@ -46,24 +46,31 @@
 //! surface never belongs to the process that was running a moment ago.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
+use gtk::gio::prelude::*;
 use gtk::prelude::*;
 use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::auth::{self, AuthOutcome};
+use crate::battery;
+use crate::blur;
 use crate::compliance;
 use crate::logind::{self, Trigger};
+use crate::mpris;
 use crate::policy;
 use crate::settings::Settings;
 use crate::sources;
-use crate::theme::Theme;
+use crate::theme::{Anchor, BackgroundFit, Position, Theme};
+use crate::weather;
 
 thread_local! {
     /// The last lock process this shell started, so a second logind trigger
@@ -96,6 +103,13 @@ thread_local! {
     static SOFTWARE_RETRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static RESTARTS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static SUPERVISING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The decoded wallpaper, kept for every surface of this lock: decoding and
+    /// blurring a 4K image once per monitor would be a visible stall.
+    static WALLPAPER: RefCell<Option<(String, u32, Option<gtk::gdk::Texture>)>> =
+        const { RefCell::new(None) };
+    /// The preview keeps its widgets alive here, exactly as the lock keeps its
+    /// own in `CURRENT_LOCKER`; `--preview` never touches the lock state.
+    static PREVIEW_LOCKER: RefCell<Option<Rc<RefCell<Locker>>>> = const { RefCell::new(None) };
 }
 
 /// The settings file `--lock` and `--watch` hand to the lock process they
@@ -663,6 +677,91 @@ struct Locker {
     /// Keeps the application alive while no lock window is mapped yet (the
     /// compositor presents the protocol windows itself, after `lock()`).
     hold: Option<gtk::gio::ApplicationHoldGuard>,
+    music: Option<Receiver<Option<mpris::MusicInfo>>>,
+    music_info: Option<mpris::MusicInfo>,
+    music_surfaces: Vec<MusicSurface>,
+    /// The player the control buttons address; updated by the poller.
+    music_player: Rc<RefCell<Option<String>>>,
+    /// Album art, decoded once per URI.  `None` caches a URI that is not an
+    /// image, so a player cannot make the lock retry a broken file every tick.
+    music_art: HashMap<String, Option<gtk::gdk::Texture>>,
+    weather: Option<Receiver<weather::Update>>,
+    weather_info: Option<weather::Weather>,
+    weather_failed: bool,
+    /// True after the worker's `Done`: an ending receiver is then a finished
+    /// cycle, not a failure that should retry in a minute.
+    weather_finished: bool,
+    weather_surfaces: Vec<WeatherSurface>,
+    weather_next: Option<Instant>,
+    battery: Option<battery::Battery>,
+    battery_surfaces: Vec<BatterySurface>,
+    battery_checked: Option<Instant>,
+}
+
+/// One surface's music card, kept so the poller can update every monitor.
+struct MusicSurface {
+    owner: gtk::Grid,
+    card: gtk::Box,
+    title: gtk::Label,
+    artist: gtk::Label,
+    art: gtk::Picture,
+    controls: Option<gtk::Box>,
+    play_button: Option<gtk::Button>,
+}
+
+struct WeatherSurface {
+    owner: gtk::Grid,
+    card: gtk::Box,
+    temp: gtk::Label,
+    detail: gtk::Label,
+}
+
+struct BatterySurface {
+    owner: gtk::Grid,
+    card: gtk::Box,
+    label: gtk::Label,
+}
+
+impl Locker {
+    fn new(application: gtk::Application, theme: Theme, preview: bool) -> Self {
+        Self {
+            application,
+            theme,
+            windows: Vec::new(),
+            entry: None,
+            button: None,
+            error: None,
+            clocks: Vec::new(),
+            dates: Vec::new(),
+            unavailable: 0,
+            failures: if preview { 0 } else { load_failures() },
+            authenticating: false,
+            retrying: false,
+            unlocked: false,
+            session_lock: None,
+            session_primary: false,
+            retry_source: None,
+            presented: false,
+            rebuilds: RebuildState::Idle,
+            rebuild_source: None,
+            monitor_model: None,
+            hold: None,
+            music: None,
+            music_info: None,
+            music_surfaces: Vec::new(),
+            music_player: Rc::new(RefCell::new(None)),
+            music_art: HashMap::new(),
+            weather: None,
+            weather_info: None,
+            weather_failed: false,
+            weather_finished: false,
+            weather_surfaces: Vec::new(),
+            weather_next: None,
+            battery: None,
+            battery_surfaces: Vec::new(),
+            battery_checked: None,
+        }
+    }
 }
 
 use gtk::glib;
@@ -750,6 +849,81 @@ pub fn run(settings: Settings) -> glib::ExitCode {
     }
 }
 
+/// `--preview`: draw the lock surface in an ordinary window.
+///
+/// This is a theme author's view, not a lock.  It never asks the compliance
+/// gate for a session lock, never takes one, never writes the lock's runtime
+/// files and never authenticates: Enter and the Unlock button print a reminder
+/// instead of calling PAM.  The window is decorated and titled, so it cannot be
+/// mistaken for a covered session.
+pub fn preview(settings: Settings) -> glib::ExitCode {
+    log(&format!("showing a preview: {}", settings.summary()));
+
+    LOADED_THEME.with(|slot| *slot.borrow_mut() = Some(settings.theme));
+
+    let application = gtk::Application::builder()
+        .application_id("org.jointhefreeworld.loka.preview")
+        .build();
+
+    application.connect_activate(|application| {
+        let theme = LOADED_THEME
+            .with(|slot| slot.borrow().clone())
+            .unwrap_or_default();
+
+        install_css(&theme);
+
+        let state = Rc::new(RefCell::new(Locker::new(
+            application.clone(),
+            theme.clone(),
+            true,
+        )));
+
+        PREVIEW_LOCKER.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&state)));
+
+        start_widgets(&state);
+
+        let content = build_content(&state, true, true);
+        let window = gtk::ApplicationWindow::builder()
+            .application(application)
+            .title("loka preview")
+            .default_width(1200)
+            .default_height(740)
+            .build();
+
+        window.add_css_class("loka-lock");
+        window.set_child(Some(&content.overlay));
+
+        if theme.hide_cursor {
+            hide_pointer(window.upcast_ref());
+        }
+
+        let quitting = application.clone();
+
+        window.connect_destroy(move |_| {
+            PREVIEW_LOCKER.with(|slot| slot.borrow_mut().take());
+            quitting.quit();
+        });
+
+        window.present();
+
+        let weak = Rc::downgrade(&state);
+
+        glib::timeout_add_seconds_local(1, move || {
+            if let Some(state) = weak.upgrade() {
+                tick_clock(&state);
+                tick_widgets(&state);
+            }
+
+            glib::ControlFlow::Continue
+        });
+
+        tick_clock(&state);
+        tick_widgets(&state);
+    });
+
+    application.run_with_args(&["loka-preview"])
+}
+
 fn activate(application: &gtk::Application) {
     if LOCKING.with(|locking| locking.replace(true)) {
         log("a lock screen is already up; ignoring another activation");
@@ -772,31 +946,11 @@ fn activate(application: &gtk::Application) {
 
     install_css(&theme);
 
-    let state = Rc::new(RefCell::new(Locker {
-        application: application.clone(),
-        theme,
-        windows: Vec::new(),
-        entry: None,
-        button: None,
-        error: None,
-        clocks: Vec::new(),
-        dates: Vec::new(),
-        unavailable: 0,
-        failures: load_failures(),
-        authenticating: false,
-        retrying: false,
-        unlocked: false,
-        session_lock: None,
-        session_primary: false,
-        retry_source: None,
-        presented: false,
-        rebuilds: RebuildState::Idle,
-        rebuild_source: None,
-        monitor_model: None,
-        hold: None,
-    }));
+    let state = Rc::new(RefCell::new(Locker::new(application.clone(), theme, false)));
 
     CURRENT_LOCKER.with(|slot| *slot.borrow_mut() = Some(Rc::clone(&state)));
+
+    start_widgets(&state);
 
     let protocol = sys::is_supported();
     let session = protocol && start_session_lock(&state);
@@ -831,12 +985,14 @@ fn activate(application: &gtk::Application) {
     glib::timeout_add_seconds_local(1, move || {
         if let Some(state) = weak.upgrade() {
             tick_clock(&state);
+            tick_widgets(&state);
         }
 
         glib::ControlFlow::Continue
     });
 
     tick_clock(&state);
+    tick_widgets(&state);
 
     // The application has no visible window until the compositor or the
     // fallback presents one; do not let GTK quit in the gap.
@@ -971,6 +1127,10 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
     window.set_deletable(false);
     window.add_css_class("loka-lock");
 
+    if state.borrow().theme.hide_cursor {
+        hide_pointer(window.upcast_ref());
+    }
+
     // There is no window-manager close, no click outside that ends a lock, and
     // no key that ends one: only the password can.
     window.connect_close_request(|_| glib::Propagation::Stop);
@@ -983,7 +1143,7 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
         }
     });
 
-    let content = build_content(state, primary);
+    let content = build_content(state, primary, false);
 
     window.set_child(Some(&content.overlay));
 
@@ -996,6 +1156,7 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
         let entry = content.entry.clone();
         let button = content.button.clone();
         let error = content.error.clone();
+        let widgets = content.widgets.clone();
         let handle = window.clone();
         let weak = Rc::downgrade(state);
 
@@ -1011,6 +1172,15 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
                 locker.windows.retain(|candidate| candidate != &handle);
                 locker.clocks.retain(|candidate| candidate != &clock);
                 locker.dates.retain(|candidate| candidate != &date);
+                locker
+                    .music_surfaces
+                    .retain(|surface| surface.owner != widgets);
+                locker
+                    .weather_surfaces
+                    .retain(|surface| surface.owner != widgets);
+                locker
+                    .battery_surfaces
+                    .retain(|surface| surface.owner != widgets);
 
                 if let Some(entry) = &entry
                     && locker.entry.as_ref() == Some(entry)
@@ -1055,6 +1225,7 @@ fn create_session_window(state: &Rc<RefCell<Locker>>, monitor: &gtk::gdk::Monito
     }
 
     tick_clock(state);
+    tick_widgets(state);
 }
 
 // ---------------------------------------------------------------------------
@@ -1162,6 +1333,9 @@ fn rebuild_windows(state: &Rc<RefCell<Locker>>) {
         locker.error = None;
         locker.clocks.clear();
         locker.dates.clear();
+        locker.music_surfaces.clear();
+        locker.weather_surfaces.clear();
+        locker.battery_surfaces.clear();
 
         if locker.session_lock.is_some() {
             locker.session_primary = false;
@@ -1205,6 +1379,10 @@ fn create_fallback_window(
     window.add_css_class("loka-lock");
     window.connect_close_request(|_| glib::Propagation::Stop);
 
+    if state.borrow().theme.hide_cursor {
+        hide_pointer(window.upcast_ref());
+    }
+
     let weak = Rc::downgrade(state);
 
     window.connect_map(move |_| {
@@ -1213,7 +1391,28 @@ fn create_fallback_window(
         }
     });
 
-    window.set_child(Some(&build_content(state, primary).overlay));
+    let content = build_content(state, primary, false);
+
+    window.set_child(Some(&content.overlay));
+
+    let widgets = content.widgets.clone();
+    let weak = Rc::downgrade(state);
+
+    window.connect_destroy(move |_| {
+        if let Some(state) = weak.upgrade() {
+            let mut locker = state.borrow_mut();
+
+            locker
+                .music_surfaces
+                .retain(|surface| surface.owner != widgets);
+            locker
+                .weather_surfaces
+                .retain(|surface| surface.owner != widgets);
+            locker
+                .battery_surfaces
+                .retain(|surface| surface.owner != widgets);
+        }
+    });
 
     window.init_layer_shell();
     window.set_layer(Layer::Overlay);
@@ -1243,6 +1442,7 @@ fn create_fallback_window(
     }
 
     tick_clock(state);
+    tick_widgets(state);
 }
 
 // ---------------------------------------------------------------------------
@@ -1254,6 +1454,7 @@ fn create_fallback_window(
 /// lists before GTK frees its children.
 struct Content {
     overlay: gtk::Overlay,
+    widgets: gtk::Grid,
     clock: gtk::Label,
     date: gtk::Label,
     entry: Option<gtk::PasswordEntry>,
@@ -1261,21 +1462,58 @@ struct Content {
     error: Option<gtk::Label>,
 }
 
-fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
+fn build_content(state: &Rc<RefCell<Locker>>, primary: bool, preview: bool) -> Content {
     let theme = state.borrow().theme.clone();
     let overlay = gtk::Overlay::new();
+
+    overlay.set_hexpand(true);
+    overlay.set_vexpand(true);
+
     let background = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
     background.add_css_class("loka-lock-background");
     background.set_hexpand(true);
     background.set_vexpand(true);
+    background.set_can_target(false);
     overlay.set_child(Some(&background));
+
+    if let Some(picture) = background_picture(&theme) {
+        overlay.add_overlay(&picture);
+    }
+
+    if theme.background_dim > 0 {
+        let dim = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+        dim.add_css_class("loka-lock-dim");
+        dim.set_hexpand(true);
+        dim.set_vexpand(true);
+        dim.set_can_target(false);
+        dim.set_can_focus(false);
+        overlay.add_overlay(&dim);
+    }
+
+    let widgets = build_widget_layer(state, &theme);
+
+    overlay.add_overlay(&widgets);
 
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 10);
 
     panel.add_css_class("loka-lock-panel");
-    panel.set_halign(gtk::Align::Center);
-    panel.set_valign(gtk::Align::Center);
+    panel.set_halign(anchor_align(theme.panel_halign));
+    panel.set_valign(anchor_align(theme.panel_valign));
+
+    let margin = theme.panel_margin.min(800) as i32;
+
+    if theme.panel_halign != Anchor::Center {
+        panel.set_margin_start(margin);
+        panel.set_margin_end(margin);
+    }
+
+    if theme.panel_valign != Anchor::Center {
+        panel.set_margin_top(margin);
+        panel.set_margin_bottom(margin);
+    }
+
     overlay.add_overlay(&panel);
 
     let clock = gtk::Label::new(None);
@@ -1286,10 +1524,12 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
     let date = gtk::Label::new(None);
 
     date.add_css_class("loka-lock-date");
+    date.set_visible(theme.show_date);
     panel.append(&date);
 
     // The line above the controls: the prompt on the surface with the password,
-    // a plain "locked" line on the others.
+    // a plain "locked" line on the others.  Hiding the prompt is a primary
+    // surface choice; another monitor has nothing else to say.
     let message = gtk::Label::new(Some(if primary {
         theme.prompt.as_str()
     } else {
@@ -1297,6 +1537,7 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
     }));
 
     message.add_css_class("loka-lock-message");
+    message.set_visible(!primary || theme.show_prompt);
     panel.append(&message);
 
     {
@@ -1309,6 +1550,7 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
     if !primary {
         return Content {
             overlay,
+            widgets,
             clock,
             date,
             entry: None,
@@ -1317,28 +1559,41 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
         };
     }
 
-    let entry = Some(build_password_entry(state, &theme, &panel));
-    let button = gtk::Button::with_label("Unlock");
+    let entry = Some(build_password_entry(state, &theme, &panel, preview));
+    let mut button = None;
 
-    button.add_css_class("loka-lock-unlock");
-    button.set_halign(gtk::Align::Center);
-    panel.append(&button);
+    if theme.show_unlock_button {
+        let unlock = gtk::Button::with_label("Unlock");
 
-    let weak = Rc::downgrade(state);
+        unlock.add_css_class("loka-lock-unlock");
+        unlock.set_halign(gtk::Align::Center);
+        panel.append(&unlock);
 
-    button.connect_clicked(move |_| {
-        let Some(state) = weak.upgrade() else {
-            return;
-        };
-        let text = state
-            .borrow()
-            .entry
-            .as_ref()
-            .map(|entry| entry.text().to_string())
-            .unwrap_or_default();
+        let weak = Rc::downgrade(state);
 
-        submit(&state, text);
-    });
+        unlock.connect_clicked(move |_| {
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+
+            if preview {
+                preview_note(&state);
+
+                return;
+            }
+
+            let text = state
+                .borrow()
+                .entry
+                .as_ref()
+                .map(|entry| entry.text().to_string())
+                .unwrap_or_default();
+
+            submit(&state, text);
+        });
+
+        button = Some(unlock);
+    }
 
     let error = gtk::Label::new(None);
 
@@ -1349,16 +1604,19 @@ fn build_content(state: &Rc<RefCell<Locker>>, primary: bool) -> Content {
         let mut locker = state.borrow_mut();
 
         locker.entry = entry.clone();
-        locker.button = Some(button.clone());
+        locker.button = button.clone();
         locker.error = Some(error.clone());
     }
 
+    fade_in(&overlay, &theme);
+
     Content {
         overlay,
+        widgets,
         clock,
         date,
         entry,
-        button: Some(button),
+        button,
         error: Some(error),
     }
 }
@@ -1368,23 +1626,429 @@ fn build_password_entry(
     state: &Rc<RefCell<Locker>>,
     theme: &Theme,
     panel: &gtk::Box,
+    preview: bool,
 ) -> gtk::PasswordEntry {
     let entry = gtk::PasswordEntry::new();
 
+    entry.add_css_class("loka-lock-entry");
     entry.set_show_peek_icon(false);
     entry.set_size_request(theme.entry_width as i32, -1);
+
+    if !theme.entry_placeholder.is_empty() {
+        entry.set_placeholder_text(Some(&theme.entry_placeholder));
+    }
     entry.set_halign(gtk::Align::Center);
     panel.append(&entry);
 
     let weak = Rc::downgrade(state);
 
     entry.connect_activate(move |entry| {
-        if let Some(state) = weak.upgrade() {
+        let Some(state) = weak.upgrade() else {
+            return;
+        };
+
+        if preview {
+            preview_note(&state);
+        } else {
             submit(&state, entry.text().to_string());
         }
     });
 
     entry
+}
+
+/// A preview never asks this machine to check a password.
+fn preview_note(state: &Rc<RefCell<Locker>>) {
+    let locker = state.borrow();
+
+    show_error(&locker, "Preview: passwords are not checked here.");
+}
+
+/// The wallpaper, decoded and blurred once for every surface of this lock.
+fn background_picture(theme: &Theme) -> Option<gtk::Picture> {
+    let texture = wallpaper(theme)?;
+    let picture = gtk::Picture::new();
+
+    picture.add_css_class("loka-lock-wallpaper");
+    picture.set_paintable(Some(&texture));
+    picture.set_content_fit(match theme.background_fit {
+        BackgroundFit::Fill => gtk::ContentFit::Fill,
+        BackgroundFit::Contain => gtk::ContentFit::Contain,
+        BackgroundFit::Cover => gtk::ContentFit::Cover,
+        BackgroundFit::ScaleDown => gtk::ContentFit::ScaleDown,
+    });
+    picture.set_can_shrink(true);
+    picture.set_hexpand(true);
+    picture.set_vexpand(true);
+    picture.set_halign(gtk::Align::Fill);
+    picture.set_valign(gtk::Align::Fill);
+    picture.set_can_target(false);
+    picture.set_can_focus(false);
+
+    Some(picture)
+}
+
+fn wallpaper(theme: &Theme) -> Option<gtk::gdk::Texture> {
+    if theme.background_image.trim().is_empty() {
+        return None;
+    }
+
+    WALLPAPER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+
+        if let Some((path, blur, texture)) = slot.as_ref()
+            && *path == theme.background_image
+            && *blur == theme.background_blur
+        {
+            return texture.clone();
+        }
+
+        let path = expand_path(&theme.background_image);
+        let texture = blur::texture(&path, theme.background_blur);
+
+        if texture.is_none() {
+            log(&format!("could not read the wallpaper {path}"));
+        }
+
+        *slot = Some((
+            theme.background_image.clone(),
+            theme.background_blur,
+            texture.clone(),
+        ));
+
+        texture
+    })
+}
+
+fn expand_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty())
+    {
+        return PathBuf::from(home)
+            .join(rest)
+            .to_string_lossy()
+            .into_owned();
+    }
+
+    path.to_owned()
+}
+
+/// Hide the pointer with a transparent cursor of our own.  Asking the cursor
+/// theme for "none" is a lookup that a theme is free not to have, which would
+/// turn an option into a no-op.
+fn hide_pointer(window: &gtk::Window) {
+    const BLANK: [u8; 4] = [0, 0, 0, 0];
+
+    let texture = gtk::gdk::MemoryTexture::new(
+        1,
+        1,
+        gtk::gdk::MemoryFormat::R8g8b8a8,
+        &glib::Bytes::from_static(&BLANK),
+        4,
+    );
+    let cursor = gtk::gdk::Cursor::from_texture(&texture, 0, 0, None);
+
+    window.set_cursor(Some(&cursor));
+}
+
+/// A short fade-in when the surface first maps.  A tick callback ends itself;
+/// no timer has to be remembered, and the later fallback still guarantees an
+/// opaque screen if the frame clock never ticks.
+fn fade_in(overlay: &gtk::Overlay, theme: &Theme) {
+    if !theme.fade_in || theme.fade_ms == 0 {
+        return;
+    }
+
+    overlay.set_opacity(0.0);
+
+    let duration = f64::from(theme.fade_ms) / 1000.0;
+    let start = Instant::now();
+
+    overlay.add_tick_callback(move |overlay, _clock| {
+        let progress = (start.elapsed().as_secs_f64() / duration).clamp(0.0, 1.0);
+
+        overlay.set_opacity(progress);
+
+        if progress >= 1.0 {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
+
+    // A frame clock that never ticks must not leave the lock transparent: a
+    // screen with no visible field cannot be opened.  The fade is decoration;
+    // this is the guarantee behind it.
+    let fallback = overlay.clone();
+
+    glib::timeout_add_local_once(
+        Duration::from_millis(fade_fallback_ms(theme.fade_ms)),
+        move || fallback.set_opacity(1.0),
+    );
+}
+
+/// The fade's safety net is later than the fade itself, so a configured long
+/// fade is not cut short when the frame clock is working.
+fn fade_fallback_ms(milliseconds: u32) -> u64 {
+    u64::from(milliseconds) + 400
+}
+
+fn anchor_align(anchor: Anchor) -> gtk::Align {
+    match anchor {
+        Anchor::Start => gtk::Align::Start,
+        Anchor::Center => gtk::Align::Center,
+        Anchor::End => gtk::Align::End,
+    }
+}
+
+/// The six corners a mini widget can sit in.
+struct WidgetCells {
+    owner: gtk::Grid,
+    top_left: gtk::Box,
+    top_center: gtk::Box,
+    top_right: gtk::Box,
+    bottom_left: gtk::Box,
+    bottom_center: gtk::Box,
+    bottom_right: gtk::Box,
+}
+
+impl WidgetCells {
+    fn new(owner: gtk::Grid, margin: i32) -> Self {
+        Self {
+            owner,
+            top_left: widget_cell(gtk::Align::Start, gtk::Align::Start, margin),
+            top_center: widget_cell(gtk::Align::Center, gtk::Align::Start, margin),
+            top_right: widget_cell(gtk::Align::End, gtk::Align::Start, margin),
+            bottom_left: widget_cell(gtk::Align::Start, gtk::Align::End, margin),
+            bottom_center: widget_cell(gtk::Align::Center, gtk::Align::End, margin),
+            bottom_right: widget_cell(gtk::Align::End, gtk::Align::End, margin),
+        }
+    }
+
+    fn at(&self, position: Position) -> &gtk::Box {
+        match position {
+            Position::TopLeft => &self.top_left,
+            Position::TopCenter => &self.top_center,
+            Position::TopRight => &self.top_right,
+            Position::BottomLeft => &self.bottom_left,
+            Position::BottomCenter => &self.bottom_center,
+            Position::BottomRight => &self.bottom_right,
+        }
+    }
+}
+
+fn widget_cell(halign: gtk::Align, valign: gtk::Align, margin: i32) -> gtk::Box {
+    let cell = gtk::Box::new(gtk::Orientation::Vertical, 10);
+
+    cell.set_halign(halign);
+    cell.set_valign(valign);
+    cell.set_margin_start(margin);
+    cell.set_margin_end(margin);
+    cell.set_margin_top(margin);
+    cell.set_margin_bottom(margin);
+    cell.set_can_focus(false);
+
+    cell
+}
+
+fn build_widget_layer(state: &Rc<RefCell<Locker>>, theme: &Theme) -> gtk::Grid {
+    let grid = gtk::Grid::new();
+
+    grid.add_css_class("loka-lock-widget-layer");
+    grid.set_hexpand(true);
+    grid.set_vexpand(true);
+    // Equal columns keep the outer two corners at the actual edges; without
+    // this the grid is only as wide as the cards happen to be.
+    grid.set_column_homogeneous(true);
+    grid.set_can_focus(false);
+
+    let margin = theme.widget_margin.min(400) as i32;
+    let cells = WidgetCells::new(grid.clone(), margin);
+    let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+    spacer.set_vexpand(true);
+
+    grid.attach(&cells.top_left, 0, 0, 1, 1);
+    grid.attach(&cells.top_center, 1, 0, 1, 1);
+    grid.attach(&cells.top_right, 2, 0, 1, 1);
+    grid.attach(&spacer, 1, 1, 1, 1);
+    grid.attach(&cells.bottom_left, 0, 2, 1, 1);
+    grid.attach(&cells.bottom_center, 1, 2, 1, 1);
+    grid.attach(&cells.bottom_right, 2, 2, 1, 1);
+
+    if theme.music {
+        build_music_card(state, &cells, theme);
+    }
+
+    if theme.weather {
+        build_weather_card(state, &cells, theme);
+    }
+
+    if theme.battery {
+        build_battery_card(state, &cells, theme);
+    }
+
+    grid
+}
+
+fn build_music_card(state: &Rc<RefCell<Locker>>, cells: &WidgetCells, theme: &Theme) {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+
+    card.add_css_class("loka-lock-widget");
+    card.add_css_class("loka-lock-music");
+    card.set_can_focus(false);
+    card.set_visible(false);
+
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let art = gtk::Picture::new();
+
+    art.add_css_class("loka-lock-music-art");
+    art.set_size_request(56, 56);
+    art.set_content_fit(gtk::ContentFit::Cover);
+    art.set_can_shrink(true);
+    art.set_visible(false);
+
+    let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+
+    text.set_valign(gtk::Align::Center);
+
+    let title = gtk::Label::new(None);
+
+    title.add_css_class("loka-lock-widget-title");
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.set_max_width_chars(28);
+    title.set_xalign(0.0);
+
+    let artist = gtk::Label::new(None);
+
+    artist.add_css_class("loka-lock-widget-subtitle");
+    artist.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    artist.set_max_width_chars(28);
+    artist.set_xalign(0.0);
+
+    text.append(&title);
+    text.append(&artist);
+    row.append(&art);
+    row.append(&text);
+    card.append(&row);
+
+    let mut controls_box = None;
+    let mut play_button = None;
+
+    if theme.music_controls {
+        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+
+        controls.set_halign(gtk::Align::Center);
+        controls.set_can_focus(false);
+
+        let player = Rc::clone(&state.borrow().music_player);
+
+        for (icon, command, label) in [
+            (
+                "media-skip-backward-symbolic",
+                mpris::Control::Previous,
+                "Previous track",
+            ),
+            (
+                "media-playback-start-symbolic",
+                mpris::Control::PlayPause,
+                "Play or pause",
+            ),
+            (
+                "media-skip-forward-symbolic",
+                mpris::Control::Next,
+                "Next track",
+            ),
+        ] {
+            let button = gtk::Button::from_icon_name(icon);
+
+            button.add_css_class("loka-lock-widget-button");
+            button.update_property(&[gtk::accessible::Property::Label(label)]);
+            button.set_can_focus(false);
+
+            let player = Rc::clone(&player);
+
+            button.connect_clicked(move |_| {
+                if let Some(player) = player.borrow().clone() {
+                    mpris::control(player, command);
+                }
+            });
+
+            if command == mpris::Control::PlayPause {
+                play_button = Some(button.clone());
+            }
+
+            controls.append(&button);
+        }
+
+        card.append(&controls);
+        controls_box = Some(controls);
+    }
+
+    cells.at(theme.music_position).append(&card);
+
+    state.borrow_mut().music_surfaces.push(MusicSurface {
+        owner: cells.owner.clone(),
+        card,
+        title,
+        artist,
+        art,
+        controls: controls_box,
+        play_button,
+    });
+}
+
+fn build_weather_card(state: &Rc<RefCell<Locker>>, cells: &WidgetCells, theme: &Theme) {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
+
+    card.add_css_class("loka-lock-widget");
+    card.add_css_class("loka-lock-weather");
+    card.set_can_focus(false);
+    card.set_visible(false);
+
+    let temp = gtk::Label::new(None);
+
+    temp.add_css_class("loka-lock-weather-temp");
+    temp.set_xalign(0.0);
+
+    let detail = gtk::Label::new(None);
+
+    detail.add_css_class("loka-lock-widget-subtitle");
+    detail.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    detail.set_max_width_chars(30);
+    detail.set_xalign(0.0);
+
+    card.append(&temp);
+    card.append(&detail);
+    cells.at(theme.weather_position).append(&card);
+
+    state.borrow_mut().weather_surfaces.push(WeatherSurface {
+        owner: cells.owner.clone(),
+        card,
+        temp,
+        detail,
+    });
+}
+
+fn build_battery_card(state: &Rc<RefCell<Locker>>, cells: &WidgetCells, theme: &Theme) {
+    let card = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+
+    card.add_css_class("loka-lock-widget");
+    card.add_css_class("loka-lock-battery");
+    card.set_can_focus(false);
+    card.set_visible(false);
+
+    let label = gtk::Label::new(None);
+
+    label.add_css_class("loka-lock-widget-subtitle");
+    card.append(&label);
+    cells.at(theme.battery_position).append(&card);
+
+    state.borrow_mut().battery_surfaces.push(BatterySurface {
+        owner: cells.owner.clone(),
+        card,
+        label,
+    });
 }
 
 fn focus_entry(locker: &Locker) {
@@ -1417,6 +2081,308 @@ fn tick_clock(state: &Rc<RefCell<Locker>>) {
 
     for label in &locker.dates {
         label.set_text(&date);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mini widgets
+// ---------------------------------------------------------------------------
+//
+// A widget is presentation only.  It draws inside the lock surface, it can
+// hide when there is nothing to say, and its controls call MPRIS transport
+// methods -- never `submit`, `unlock` or `release_lock`.  The data comes from
+// worker threads through channels, so a slow weather service or a player that
+// stopped answering cannot stall the surface.
+
+fn start_widgets(state: &Rc<RefCell<Locker>>) {
+    let theme = state.borrow().theme.clone();
+
+    if theme.music {
+        let receiver = mpris::spawn(Duration::from_secs(2));
+
+        state.borrow_mut().music = Some(receiver);
+    }
+
+    if theme.weather && !theme.weather_location.trim().is_empty() {
+        spawn_weather(state);
+    }
+
+    let battery = battery::read();
+    let mut locker = state.borrow_mut();
+
+    locker.battery = battery;
+    locker.battery_checked = Some(Instant::now());
+}
+
+fn tick_widgets(state: &Rc<RefCell<Locker>>) {
+    update_music(state);
+    update_weather(state);
+    update_battery(state);
+}
+
+fn update_music(state: &Rc<RefCell<Locker>>) {
+    {
+        let mut locker = state.borrow_mut();
+
+        if let Some(receiver) = locker.music.take() {
+            let mut latest: Option<Option<mpris::MusicInfo>> = None;
+            let mut keep = true;
+
+            loop {
+                match receiver.try_recv() {
+                    Ok(info) => latest = Some(info),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        keep = false;
+                        latest = Some(None);
+                        break;
+                    }
+                }
+            }
+
+            if keep {
+                locker.music = Some(receiver);
+            }
+
+            if let Some(info) = latest {
+                locker.music_info = info;
+            }
+        }
+    }
+
+    let (info, art_enabled, controls_enabled) = {
+        let locker = state.borrow();
+
+        (
+            locker.music_info.clone(),
+            locker.theme.music_art,
+            locker.theme.music_controls,
+        )
+    };
+    let uri = info
+        .as_ref()
+        .map(|info| info.art_uri.as_str())
+        .unwrap_or_default();
+    let art = if art_enabled && !uri.is_empty() {
+        art_texture(state, uri)
+    } else {
+        None
+    };
+    let player = info.as_ref().map(|info| info.player.clone());
+    let shared = Rc::clone(&state.borrow().music_player);
+
+    *shared.borrow_mut() = player;
+
+    let locker = state.borrow();
+
+    for surface in &locker.music_surfaces {
+        let Some(info) = &info else {
+            surface.card.set_visible(false);
+
+            continue;
+        };
+
+        surface.card.set_visible(true);
+        surface.title.set_text(&info.title_line());
+        surface.artist.set_text(&info.subtitle_line());
+
+        match &art {
+            Some(texture) => {
+                surface.art.set_paintable(Some(texture));
+                surface.art.set_visible(true);
+            }
+            None => surface.art.set_visible(false),
+        }
+
+        if let Some(button) = &surface.play_button {
+            button.set_icon_name(if info.status == "Playing" {
+                "media-playback-pause-symbolic"
+            } else {
+                "media-playback-start-symbolic"
+            });
+        }
+
+        if let Some(controls) = &surface.controls {
+            controls.set_visible(controls_enabled && info.can_control);
+        }
+    }
+}
+
+/// Album art is a local file a player chose to publish.  It is still a file:
+/// reject a device, a pipe or an unreasonably large image before asking GDK to
+/// decode it on the UI thread.
+const MAX_ART_BYTES: u64 = 8 * 1024 * 1024;
+
+fn art_texture(state: &Rc<RefCell<Locker>>, uri: &str) -> Option<gtk::gdk::Texture> {
+    let mut locker = state.borrow_mut();
+
+    if let Some(cached) = locker.music_art.get(uri) {
+        return cached.clone();
+    }
+
+    // A player may publish a cover per track; keeping every one of them alive
+    // for the whole lock would grow without bound.
+    if locker.music_art.len() >= 32 {
+        locker.music_art.clear();
+    }
+
+    let texture = gtk::gio::File::for_uri(uri).path().and_then(|path| {
+        let metadata = fs::metadata(&path).ok()?;
+
+        if !metadata.is_file() || metadata.len() > MAX_ART_BYTES {
+            return None;
+        }
+
+        gtk::gdk::Texture::from_filename(path).ok()
+    });
+
+    locker.music_art.insert(uri.to_owned(), texture.clone());
+
+    texture
+}
+
+fn update_weather(state: &Rc<RefCell<Locker>>) {
+    {
+        let mut locker = state.borrow_mut();
+
+        if let Some(receiver) = locker.weather.take() {
+            let mut keep = true;
+
+            loop {
+                match receiver.try_recv() {
+                    Ok(weather::Update::Ready(weather)) => {
+                        locker.weather_info = Some(weather);
+                        locker.weather_failed = false;
+                        locker.weather_finished = false;
+                        locker.weather_next = Some(
+                            Instant::now()
+                                + Duration::from_secs(u64::from(locker.theme.weather_refresh)),
+                        );
+                    }
+                    Ok(weather::Update::Done) => {
+                        locker.weather_finished = true;
+                        locker.weather_failed = false;
+                        locker.weather_next = Some(
+                            Instant::now()
+                                + Duration::from_secs(u64::from(locker.theme.weather_refresh)),
+                        );
+                    }
+                    Ok(weather::Update::Failed) => {
+                        locker.weather_finished = false;
+                        locker.weather_failed = true;
+                        locker.weather_next = Some(Instant::now() + Duration::from_secs(60));
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        keep = false;
+
+                        if !locker.weather_finished {
+                            locker.weather_failed = true;
+                            locker.weather_next = Some(Instant::now() + Duration::from_secs(60));
+                        }
+
+                        break;
+                    }
+                }
+            }
+
+            if keep {
+                locker.weather = Some(receiver);
+            }
+        }
+    }
+
+    let (info, failed) = {
+        let locker = state.borrow();
+
+        (locker.weather_info.clone(), locker.weather_failed)
+    };
+    {
+        let locker = state.borrow();
+
+        for surface in &locker.weather_surfaces {
+            match (&info, failed) {
+                (Some(weather), _) => {
+                    surface.temp.set_text(&weather.temp);
+                    surface.detail.set_text(&weather.detail());
+                    surface.card.set_visible(true);
+                }
+                (None, true) => {
+                    surface.temp.set_text("--");
+                    surface.detail.set_text("Weather unavailable");
+                    surface.card.set_visible(true);
+                }
+                (None, false) => surface.card.set_visible(false),
+            }
+        }
+    }
+
+    let due = {
+        let locker = state.borrow();
+
+        locker.weather.is_none()
+            && locker.theme.weather
+            && !locker.theme.weather_location.trim().is_empty()
+            && locker
+                .weather_next
+                .is_some_and(|next| Instant::now() >= next)
+    };
+
+    if due {
+        spawn_weather(state);
+    }
+}
+
+fn spawn_weather(state: &Rc<RefCell<Locker>>) {
+    let (location, units, refresh) = {
+        let locker = state.borrow();
+
+        (
+            locker.theme.weather_location.clone(),
+            locker.theme.weather_units,
+            locker.theme.weather_refresh,
+        )
+    };
+    let receiver = weather::spawn(location, units, refresh, weather::cache_path());
+    let mut locker = state.borrow_mut();
+
+    locker.weather = Some(receiver);
+    locker.weather_next = Some(Instant::now() + Duration::from_secs(u64::from(refresh)));
+    locker.weather_failed = false;
+    locker.weather_finished = false;
+}
+
+fn update_battery(state: &Rc<RefCell<Locker>>) {
+    if state.borrow().battery_surfaces.is_empty() {
+        return;
+    }
+
+    let due = {
+        let locker = state.borrow();
+
+        locker
+            .battery_checked
+            .is_none_or(|checked| checked.elapsed() >= Duration::from_secs(5))
+    };
+
+    if due {
+        let battery = battery::read();
+        let mut locker = state.borrow_mut();
+
+        locker.battery = battery;
+        locker.battery_checked = Some(Instant::now());
+    }
+
+    let locker = state.borrow();
+
+    for surface in &locker.battery_surfaces {
+        match locker.battery {
+            Some(battery) => {
+                surface.label.set_text(&battery.label());
+                surface.card.set_visible(true);
+            }
+            None => surface.card.set_visible(false),
+        }
     }
 }
 
@@ -1926,4 +2892,15 @@ fn install_css(theme: &Theme) {
 
 fn log(message: &str) {
     eprintln!("loka-lock: {message}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fade_fallback_ms;
+
+    #[test]
+    fn the_fade_fallback_never_cuts_a_long_fade_short() {
+        assert_eq!(fade_fallback_ms(220), 620);
+        assert_eq!(fade_fallback_ms(2000), 2400);
+    }
 }

@@ -16,10 +16,19 @@
 ;;
 ;;   (loka! #:message "Locked"
 ;;          #:prompt "Enter the passphrase"
-;;          #:background "#07090d"
-;;          #:panel "#12161d"
+;;          #:background "rgba(7, 9, 13, 0.85)"
+;;          #:background-image "~/Pictures/wall.png"
+;;          #:background-blur 40
+;;          #:background-dim 25
+;;          #:panel "rgba(18, 22, 29, 0.62)"
+;;          #:panel-radius 26
+;;          #:accent "#8ab4f8"
 ;;          #:clock-format "%H:%M:%S"
-;;          #:clock-size 88)
+;;          #:clock-size 88
+;;          #:music #t
+;;          #:weather #t
+;;          #:weather-location "Oslo"
+;;          #:battery #t)
 ;;
 ;; `loka!' changes only the options it names and answers the settings it
 ;; resolved; `loka-settings' is the accessor the Rust reader asks for.  Both
@@ -35,17 +44,70 @@
 ;;                        (the theme calls it `locked-message')
 ;;   prompt               the line above the password entry
 ;;   background           the colour behind every monitor's surface
-;;   panel                the colour of the centred panel
+;;   background-image     a wallpaper path; `~' is expanded
+;;   background-blur      how strongly the wallpaper is blurred, in pixels
+;;   background-dim       a black veil over the wallpaper, in percent
+;;   background-fit       cover, contain, fill or scale-down
+;;   gradient-start       the first colour of a diagonal gradient, or ""
+;;   gradient-end         the second colour of that gradient, or ""
+;;   panel                any CSS colour, alpha included, of the centred panel
+;;   panel-border         the panel's border colour
+;;   panel-border-width   the panel's border width, in pixels
+;;   panel-shadow         whether the panel carries a soft drop shadow
+;;   panel-halign         start, center or end
+;;   panel-valign         start, center or end
+;;   panel-margin         space from the edge when the panel is not centred
 ;;   foreground           the clock, date, prompt and message colour
+;;   accent               focus rings and hover states
 ;;   error-color          "Incorrect password." and the other refusals
+;;   font-family          an optional family for every piece of text
 ;;   clock-format         a strftime(3) format for the clock
 ;;   date-format          a strftime(3) format for the date
 ;;   clock-size           clock font size, in pixels
 ;;   date-size            date font size, in pixels
+;;   clock-weight         the clock's font weight, 100 to 900
 ;;   panel-radius         panel corner radius, in pixels
 ;;   panel-padding        space inside the panel, in pixels
 ;;   entry-width          the password entry's minimum width, in pixels
+;;   entry-placeholder    a line shown while the password field is empty
+;;   entry-radius         the password entry's corner radius, in pixels
+;;   entry-background     the password entry's fill
+;;   entry-border         the password entry's border colour
+;;   show-date            whether the date under the clock is drawn
+;;   show-prompt          whether the prompt above the field is drawn
+;;   show-unlock-button   whether the Unlock button is drawn
+;;   fade-in              whether the lock fades in
+;;   fade-ms              how long that fade lasts, in milliseconds
+;;   hide-cursor          whether the pointer is hidden while locked
+;;   widget-background    the fill of a mini widget's frosted card
+;;   widget-border        the border of a mini widget's card
+;;   widget-radius        a mini widget's corner radius, in pixels
+;;   widget-padding       space inside a mini widget, in pixels
+;;   widget-margin        space between a widget and the screen edge
+;;   widget-size          the base text size of a mini widget
+;;   music                whether the MPRIS music card is drawn
+;;   music-position       top-left, top-center, top-right, bottom-left,
+;;                        bottom-center or bottom-right
+;;   music-art            whether the current track's album art is drawn
+;;   music-controls       whether previous/play-pause/next are drawn
+;;   weather              whether the weather card is drawn
+;;   weather-position     a corner, as music-position
+;;   weather-location     the place the weather service is asked about
+;;   weather-units        metric (or celsius) and imperial (or fahrenheit)
+;;   weather-refresh      how often the weather is refreshed, in seconds
+;;   battery              whether the battery card is drawn
+;;   battery-position     a corner, as music-position
 ;;   extra-css            CSS appended after the generated rules
+;;
+;; Boolean options are the exception to `#f' meaning "unset": `#:fade-in #f',
+;; `#:music #f' and the rest turn a default-on effect off.  `(loka theme)'
+;; spells out which options are booleans.
+;;
+;; The mini widgets are presentation only.  They sit inside the lock surface,
+;; cannot authenticate or release the lock, and are off by default.  The music
+;; card can call only PlayPause/Next/Previous on a player whose D-Bus name
+;; starts with org.mpris.MediaPlayer2.; the weather card makes an HTTPS request
+;; to wttr.in for the place it is told about, and nothing else.
 ;;
 ;; `#:unavailable-message' was removed with the passwordless lock screen.  A
 ;; file that still names it loads, and the option is ignored like any other
@@ -95,7 +157,8 @@
   "Change the lock screen's settings and answer what they resolved to.
 
 Only the options given are changed: an option that is `#f' keeps its default,
-and an option this page does not know is ignored rather than refused."
+a boolean may be `#f' to turn a default-on effect off, and an option this page
+does not know is ignored rather than refused."
   (apply configure-lock! (canonical-options options))
   (loka-settings))
 

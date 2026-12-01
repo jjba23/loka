@@ -29,6 +29,9 @@ Options:
   --compliance    Print the security compliance matrix, then exit 0 when this
                   machine may be locked and 1 when it may not
   --print-settings  Print the settings a lock screen would use, then exit
+  --preview       Draw the lock surface in an ordinary window: a theme preview
+                  that never locks, never covers the session and never asks
+                  for a password
   --test-auth     Type a password here and print which stack checked it
   --version, -v   Print the version and exit
   -h, --help      Print this help and exit
@@ -62,6 +65,7 @@ fn run() -> Result<ExitCode, String> {
     let mut check = false;
     let mut compliance = false;
     let mut print_settings = false;
+    let mut preview = false;
     let mut test_auth = false;
     let mut config: Option<PathBuf> = None;
 
@@ -82,6 +86,7 @@ fn run() -> Result<ExitCode, String> {
             "--check" | "check" => check = true,
             "--compliance" | "compliance" => compliance = true,
             "--print-settings" | "print-settings" => print_settings = true,
+            "--preview" | "preview" => preview = true,
             "--test-auth" | "test-auth" => test_auth = true,
             "--version" | "-v" | "-V" => {
                 println!("loka {}", env!("CARGO_PKG_VERSION"));
@@ -135,6 +140,10 @@ fn run() -> Result<ExitCode, String> {
         print!("{}", resolved(&config).text());
 
         return Ok(ExitCode::SUCCESS);
+    }
+
+    if preview {
+        return Ok(locker::preview(resolved(&config)).into());
     }
 
     if test_auth {

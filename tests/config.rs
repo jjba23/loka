@@ -195,11 +195,133 @@ fn a_file_written_against_the_theme_module_still_works(guile: &Guile, directory:
     assert_eq!(theme.prompt, Theme::default().prompt);
 }
 
+/// The visual refresh and the mini widgets: colours with alpha, a wallpaper,
+/// alignment, typography, and booleans that can be turned off as well as on.
+fn the_visual_and_widget_keys_resolve(guile: &Guile, directory: &Path) {
+    let config = write(
+        directory,
+        r##"
+(use-modules (loka config))
+
+(loka! #:background-image "~/Pictures/wall.png"
+       #:background-blur 48
+       #:background-dim 0
+       #:background-fit 'contain
+       #:gradient-start "#101020"
+       #:gradient-end "#302030"
+       #:panel "rgba(10, 12, 16, 0.50)"
+       #:panel-border "rgba(255, 255, 255, 0.20)"
+       #:panel-border-width 0
+       #:panel-shadow #f
+       #:panel-halign 'start
+       #:panel-valign 'end
+       #:panel-margin 120
+       #:font-family "Inter Display"
+       #:accent "#abcdef"
+       #:clock-weight 250
+       #:entry-placeholder "Password"
+       #:entry-radius 18
+       #:entry-background "rgba(5, 6, 7, 0.40)"
+       #:entry-border "rgba(255, 255, 255, 0.30)"
+       #:show-date #f
+       #:show-prompt #f
+       #:show-unlock-button #f
+       #:fade-in #f
+       #:fade-ms 700
+       #:hide-cursor #f
+       #:widget-background "rgba(9, 9, 9, 0.50)"
+       #:widget-border "rgba(255, 255, 255, 0.25)"
+       #:widget-radius 22
+       #:widget-padding 18
+       #:widget-margin 44
+       #:widget-size 15
+       #:music #t
+       #:music-art #f
+       #:music-controls #f
+       #:music-position 'bottom-left
+       #:weather #t
+       #:weather-location "Oslo"
+       #:weather-units 'imperial
+       #:weather-refresh 120
+       #:battery #t
+       #:battery-position "top-center")
+"##,
+    );
+    let resolved = guile
+        .settings(&config)
+        .expect("the visual settings are read");
+    let theme = &resolved.theme;
+
+    assert_eq!(theme.background_image, "~/Pictures/wall.png");
+    assert_eq!(theme.background_blur, 48);
+    assert_eq!(theme.background_dim, 0);
+    assert_eq!(theme.background_fit, loka::theme::BackgroundFit::Contain);
+    assert_eq!(theme.gradient_start, "#101020");
+    assert_eq!(theme.gradient_end, "#302030");
+    assert_eq!(theme.panel, "rgba(10, 12, 16, 0.50)");
+    assert_eq!(theme.panel_border_width, 0);
+    assert!(!theme.panel_shadow);
+    assert_eq!(theme.panel_halign, loka::theme::Anchor::Start);
+    assert_eq!(theme.panel_valign, loka::theme::Anchor::End);
+    assert_eq!(theme.panel_margin, 120);
+    assert_eq!(theme.font_family, "Inter Display");
+    assert_eq!(theme.accent, "#abcdef");
+    assert_eq!(theme.clock_weight, 250);
+    assert_eq!(theme.entry_placeholder, "Password");
+    assert_eq!(theme.entry_radius, 18);
+    assert_eq!(theme.entry_background, "rgba(5, 6, 7, 0.40)");
+    assert!(!theme.show_date);
+    assert!(!theme.show_prompt);
+    assert!(!theme.show_unlock_button);
+    assert!(!theme.fade_in);
+    assert_eq!(theme.fade_ms, 700);
+    assert!(!theme.hide_cursor);
+    assert_eq!(theme.widget_background, "rgba(9, 9, 9, 0.50)");
+    assert_eq!(theme.widget_radius, 22);
+    assert_eq!(theme.widget_padding, 18);
+    assert_eq!(theme.widget_margin, 44);
+    assert_eq!(theme.widget_size, 15);
+    assert!(theme.music);
+    assert!(!theme.music_art);
+    assert!(!theme.music_controls);
+    assert_eq!(theme.music_position, loka::theme::Position::BottomLeft);
+    assert!(theme.weather);
+    assert_eq!(theme.weather_location, "Oslo");
+    assert_eq!(theme.weather_units, loka::theme::WeatherUnits::Imperial);
+    assert_eq!(theme.weather_refresh, 120);
+    assert!(theme.battery);
+    assert_eq!(theme.battery_position, loka::theme::Position::TopCenter);
+
+    let css = theme.css();
+
+    assert!(css.contains("linear-gradient(135deg, #101020, #302030)"));
+    assert!(css.contains("font-family: \"Inter Display\";"));
+    assert!(css.contains(".loka-lock-entry {\n    font-family: \"Inter Display\";"));
+    assert!(css.contains("border: 0px solid rgba(255, 255, 255, 0.20);"));
+    assert!(!css.contains("0 24px 70px"));
+    assert!(css.contains(".loka-lock-weather-temp"));
+
+    let text = resolved.text();
+
+    assert!(text.contains("music: true"));
+    assert!(text.contains("fade-in: false"));
+    assert!(text.contains("weather-location: Oslo"));
+    assert!(text.contains("background-fit: contain"));
+    assert!(text.contains("music-position: bottom-left"));
+    assert!(text.contains("battery-position: top-center"));
+
+    let summary = resolved.summary();
+
+    assert!(summary.contains("wallpaper ~/Pictures/wall.png"));
+    assert!(summary.contains("widgets music+weather+battery"));
+}
+
 fn main() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let guile = Guile::init(&settings::scheme_paths()).expect("Guile starts");
 
     a_complete_file_sets_every_key(&guile, directory.path());
+    the_visual_and_widget_keys_resolve(&guile, directory.path());
     a_missing_file_yields_the_defaults();
     a_broken_file_is_an_error_with_defaults_still_available(&guile, directory.path());
     unknown_keys_and_unset_values_are_ignored(&guile, directory.path());

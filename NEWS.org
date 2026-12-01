@@ -10,6 +10,87 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.6.0 (2026-12-01)
+
+*** Added
+
+- *A wallpaper behind the glass.*  =#:background-image= is decoded by GDK,
+  reduced, and smoothed with three box passes; =#:background-blur=,
+  =#:background-dim= and =#:background-fit= (cover, contain, fill,
+  scale-down) set the result.  An unreadable file is logged and the colour
+  background stays.  A =#:gradient-start= / =#:gradient-end= pair draws a
+  diagonal gradient when no picture is wanted.
+- *Frosted glass and the dials around it.*  The panel takes any CSS colour,
+  alpha included, plus a border, a width, a shadow, a corner radius, padding,
+  an edge alignment and a margin; the password field and the widget cards have
+  the same treatment (=#:entry-*=, =#:widget-*=).  =#:accent=,
+  =#:font-family=, =#:clock-weight=, =#:entry-placeholder=, =#:show-date=,
+  =#:show-prompt=, =#:show-unlock-button=, =#:fade-in=, =#:fade-ms= and
+  =#:hide-cursor= finish the look.
+- *Three mini widgets, each off by default.*  =#:music= draws the current MPRIS
+  track, its artist, album art published as a =file://= URI, and previous /
+  play-pause / next.  =#:weather= asks wttr.in over HTTPS for
+  =#:weather-location=, in metric or imperial units, refreshes every
+  =#:weather-refresh= seconds and caches the last answer under
+  =$XDG_CACHE_HOME/loka/weather=.  =#:battery= reads
+  =/sys/class/power_supply=.  Each card has a corner (=#:music-position= and
+  friends), a frosted card style and no path to the lock.
+- *=loka --preview=.*  The real lock surface in an ordinary decorated window,
+  with live music, weather and battery cards, for trying a theme without
+  covering the session.  It never takes a compositor lock, never writes the
+  lock's runtime files and never asks PAM for an answer.
+
+*** Changed
+
+- The default panel is now =rgba(24, 27, 34, 0.72)=: the frosted look is the
+  default, and =#:panel "#181b22"= brings the old opaque panel back.
+- =loka --print-settings= prints every new key, and the =--check= summary names
+  the wallpaper and the widgets that are on.
+- A boolean key given =#f= now really turns that effect off; on every other
+  key =#f= still means "unset", so older settings files keep their meaning.
+
+*** Security
+
+- *No widget is an unlock path.*  The cards live inside the lock surface, have
+  no =submit=, =unlock= or =release_lock= call, and their buttons are not
+  focusable, so the password field keeps the keyboard.  The MPRIS controls may
+  call only PlayPause, Next and Previous on =org.mpris.MediaPlayer2.*=.
+- *Weather is the only network access, and it is opt-in.*  The host is fixed
+  (=wttr.in=), the connection is HTTPS, the place name is the only thing sent,
+  and the answer is data to display.  With the default =#:weather #f= loka
+  opens no network connection.
+- *The preview cannot vouch for a password.*  =--preview= uses a separate,
+  non-locking entry path; its Enter and Unlock button explain that they are a
+  preview.
+- *What a widget shows is on the locked screen.*  A track title, an artist,
+  cover art and a place name are visible to anyone who can see the machine.
+  All three widgets are off by default; leave music and weather off on a shared
+  machine.
+
+*** Verified
+
+- =cargo fmt --all=, =cargo clippy --all-targets --locked -- -D warnings= and
+  the full test suite (=cargo test --locked --offline=) pass, including new
+  unit tests for the battery reader, the blur passes, the MPRIS parser and
+  control allow-list, and the weather HTTP parser and cache.
+- The surface was rendered under Xvfb with a blurred wallpaper, a gradient, a
+  left-aligned panel, a placeholder, hidden date and Unlock button, a live
+  wttr.in answer, a live =mpv= MPRIS player and the battery card.  The MPRIS
+  buttons and the weather refresh were seen to render, not clicked through.
+- A weather-enabled preview stayed up for 135 seconds with a 60-second refresh
+  setting without a panic.  The live service timed out during that run, so the
+  retry path was what ran; a unit test now covers the worker's Ready / Done
+  cycle, and the cached answer is covered by the cache round-trip test.
+
+*** Known limits
+
+- The weather card needs a TLS backend (=glib-networking=); without one it
+  reports that weather is unavailable and the lock is unaffected.
+- Album art is only read from =file://= URIs a player publishes; players that
+  publish a remote cover show the title and artist without a picture.
+- =--preview= is for theme work, not a lock: it does not authenticate, so it
+  must not be used as a screen locker.
+
 ** v0.5.5 (2026-11-30)
 
 *** Changed

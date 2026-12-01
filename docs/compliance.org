@@ -24,6 +24,15 @@ support call, a forced reboot and, on an encrypted disk, a lost machine.  The
 gate therefore fails *open* -- and says so, loudly, on stderr and in
 =loka --compliance=.
 
+** Presentation-only widgets
+
+The music, weather and battery cards are not controls and cannot change the
+answer above: they are drawn inside a surface that already passed the gate, they
+have no =submit=, =unlock= or =release_lock= call, and their worst failure is a
+card that does not appear.  The weather card is the only network client, is off
+by default, and asks one fixed host over HTTPS; =loka --preview= draws the same
+surface without taking a session lock or asking PAM for an answer.
+
 ** The run-time half
 
 A preflight can be right when the lock starts and wrong a minute later: a
@@ -199,6 +208,8 @@ fail.  The fixes, by control:
 - The layer-shell overlay under =compat= is exactly what it says: a
   compatibility overlay with an exclusive keyboard grab.  It is a warning, not
   a claim of enforcement.
+- It does not treat the mini widgets as security controls, because they are
+  not: they cannot authenticate, unlock or release a lock.
 
 * Where the code lives
 

@@ -147,13 +147,39 @@ impl Settings {
 
     /// One line for `--check`.
     pub fn summary(&self) -> String {
-        format!(
-            "{} (background {}, clock {} at {}px)",
+        let mut summary = format!(
+            "{} (background {}, clock {} at {}px",
             self.source(),
             self.theme.background,
             self.theme.clock_format,
             self.theme.clock_size
-        )
+        );
+
+        if !self.theme.background_image.is_empty() {
+            summary.push_str(&format!(", wallpaper {}", self.theme.background_image));
+        }
+
+        let mut widgets = Vec::new();
+
+        if self.theme.music {
+            widgets.push("music");
+        }
+
+        if self.theme.weather {
+            widgets.push("weather");
+        }
+
+        if self.theme.battery {
+            widgets.push("battery");
+        }
+
+        if !widgets.is_empty() {
+            summary.push_str(&format!(", widgets {}", widgets.join("+")));
+        }
+
+        summary.push(')');
+
+        summary
     }
 
     /// Every resolved key, one per line, for `--print-settings`.
@@ -162,29 +188,76 @@ impl Settings {
     /// vocabulary rather than a Rust field name a user cannot write.
     pub fn text(&self) -> String {
         let mut text = String::new();
+        let theme = &self.theme;
 
         let _ = writeln!(text, "loka {}", env!("CARGO_PKG_VERSION"));
         let _ = writeln!(text, "settings: {}", self.source());
-        let _ = writeln!(text, "background: {}", self.theme.background);
-        let _ = writeln!(text, "panel: {}", self.theme.panel);
-        let _ = writeln!(text, "foreground: {}", self.theme.foreground);
-        let _ = writeln!(text, "error-color: {}", self.theme.error_color);
-        let _ = writeln!(text, "clock-format: {}", self.theme.clock_format);
-        let _ = writeln!(text, "date-format: {}", self.theme.date_format);
-        let _ = writeln!(text, "clock-size: {}", self.theme.clock_size);
-        let _ = writeln!(text, "date-size: {}", self.theme.date_size);
-        let _ = writeln!(text, "panel-radius: {}", self.theme.panel_radius);
-        let _ = writeln!(text, "panel-padding: {}", self.theme.panel_padding);
-        let _ = writeln!(text, "entry-width: {}", self.theme.entry_width);
-        let _ = writeln!(text, "prompt: {}", self.theme.prompt);
-        let _ = writeln!(text, "message: {}", self.theme.locked_message);
+        let _ = writeln!(text, "background: {}", theme.background);
+        let _ = writeln!(text, "background-image: {}", shown(&theme.background_image));
+        let _ = writeln!(text, "background-blur: {}", theme.background_blur);
+        let _ = writeln!(text, "background-dim: {}", theme.background_dim);
+        let _ = writeln!(text, "background-fit: {}", theme.background_fit.name());
+        let _ = writeln!(text, "gradient-start: {}", shown(&theme.gradient_start));
+        let _ = writeln!(text, "gradient-end: {}", shown(&theme.gradient_end));
+        let _ = writeln!(text, "panel: {}", theme.panel);
+        let _ = writeln!(text, "panel-border: {}", theme.panel_border);
+        let _ = writeln!(text, "panel-border-width: {}", theme.panel_border_width);
+        let _ = writeln!(text, "panel-shadow: {}", theme.panel_shadow);
+        let _ = writeln!(text, "panel-halign: {}", theme.panel_halign.name());
+        let _ = writeln!(text, "panel-valign: {}", theme.panel_valign.name());
+        let _ = writeln!(text, "panel-margin: {}", theme.panel_margin);
+        let _ = writeln!(text, "foreground: {}", theme.foreground);
+        let _ = writeln!(text, "accent: {}", theme.accent);
+        let _ = writeln!(text, "error-color: {}", theme.error_color);
+        let _ = writeln!(text, "font-family: {}", shown(&theme.font_family));
+        let _ = writeln!(text, "clock-format: {}", theme.clock_format);
+        let _ = writeln!(text, "date-format: {}", theme.date_format);
+        let _ = writeln!(text, "clock-size: {}", theme.clock_size);
+        let _ = writeln!(text, "date-size: {}", theme.date_size);
+        let _ = writeln!(text, "clock-weight: {}", theme.clock_weight);
+        let _ = writeln!(text, "panel-radius: {}", theme.panel_radius);
+        let _ = writeln!(text, "panel-padding: {}", theme.panel_padding);
+        let _ = writeln!(text, "entry-width: {}", theme.entry_width);
+        let _ = writeln!(
+            text,
+            "entry-placeholder: {}",
+            shown(&theme.entry_placeholder)
+        );
+        let _ = writeln!(text, "entry-radius: {}", theme.entry_radius);
+        let _ = writeln!(text, "entry-background: {}", theme.entry_background);
+        let _ = writeln!(text, "entry-border: {}", theme.entry_border);
+        let _ = writeln!(text, "show-date: {}", theme.show_date);
+        let _ = writeln!(text, "show-prompt: {}", theme.show_prompt);
+        let _ = writeln!(text, "show-unlock-button: {}", theme.show_unlock_button);
+        let _ = writeln!(text, "fade-in: {}", theme.fade_in);
+        let _ = writeln!(text, "fade-ms: {}", theme.fade_ms);
+        let _ = writeln!(text, "hide-cursor: {}", theme.hide_cursor);
+        let _ = writeln!(text, "prompt: {}", theme.prompt);
+        let _ = writeln!(text, "message: {}", theme.locked_message);
+        let _ = writeln!(text, "widget-background: {}", theme.widget_background);
+        let _ = writeln!(text, "widget-border: {}", theme.widget_border);
+        let _ = writeln!(text, "widget-radius: {}", theme.widget_radius);
+        let _ = writeln!(text, "widget-padding: {}", theme.widget_padding);
+        let _ = writeln!(text, "widget-margin: {}", theme.widget_margin);
+        let _ = writeln!(text, "widget-size: {}", theme.widget_size);
+        let _ = writeln!(text, "music: {}", theme.music);
+        let _ = writeln!(text, "music-position: {}", theme.music_position.name());
+        let _ = writeln!(text, "music-art: {}", theme.music_art);
+        let _ = writeln!(text, "music-controls: {}", theme.music_controls);
+        let _ = writeln!(text, "weather: {}", theme.weather);
+        let _ = writeln!(text, "weather-position: {}", theme.weather_position.name());
+        let _ = writeln!(text, "weather-location: {}", shown(&theme.weather_location));
+        let _ = writeln!(text, "weather-units: {}", theme.weather_units.name());
+        let _ = writeln!(text, "weather-refresh: {}", theme.weather_refresh);
+        let _ = writeln!(text, "battery: {}", theme.battery);
+        let _ = writeln!(text, "battery-position: {}", theme.battery_position.name());
         let _ = writeln!(
             text,
             "extra-css: {}",
-            if self.theme.extra_css.is_empty() {
+            if theme.extra_css.is_empty() {
                 "(empty)"
             } else {
-                self.theme.extra_css.as_str()
+                theme.extra_css.as_str()
             }
         );
 
@@ -198,6 +271,11 @@ impl Settings {
             Origin::Unreadable => format!("{} (not read; the defaults)", self.config.display()),
         }
     }
+}
+
+/// A value for `--print-settings`: an empty optional string is named.
+fn shown(value: &str) -> &str {
+    if value.is_empty() { "(none)" } else { value }
 }
 
 /// Read `config`, or answer the defaults when there is no such file.

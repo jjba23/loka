@@ -143,6 +143,54 @@ changed.
 - =loka --print-settings= prints what a settings file really resolves to, with
   no display and no lock, so a theme is testable from a terminal.
 
+** Frosted glass, and a visual language
+
+- *A real wallpaper, blurred once per lock.*  =#:background-image= is decoded by
+  GDK, reduced, and smoothed with three box passes before it reaches the glass;
+  =#:background-blur= and =#:background-dim= set how soft and how dark it is,
+  and =#:background-fit= picks cover, contain, fill or scale-down.  A wallpaper
+  that cannot be read is logged and the colour background stays.
+- *Any CSS colour, alpha included.*  The panel, the password entry and the mini
+  widget cards all take =#rrggbb=, =rgba(...)= or a named colour, so
+  translucency is a value rather than a separate switch.  =#:gradient-start= and
+  =#:gradient-end= draw a diagonal gradient when no wallpaper is wanted.
+- *Glass with an edge.*  =#:panel-border=, =#:panel-border-width=,
+  =#:panel-shadow=, =#:panel-radius= and =#:panel-padding= shape the centred
+  panel; the widget cards have their own =#:widget-*= dials.
+- *Type, accent and motion.*  =#:font-family= and =#:clock-weight= set the type;
+  =#:accent= colours focus rings and hover states; =#:fade-in=, =#:fade-ms= and
+  =#:hide-cursor= finish the presentation.  A fade whose frame clock never
+  ticks still becomes opaque: the guarantee is not a decoration.
+- *=loka --preview= is the theme author's view.*  It draws the same surface in
+  an ordinary, decorated window, with live music, weather and battery cards, so
+  a theme can be tried without locking anything.  It never takes a session
+  lock, never writes the lock's runtime files and never asks PAM for an answer;
+  Enter and the Unlock button explain that they are a preview.
+
+** Mini widgets that cannot unlock anything
+
+- *Music (MPRIS).*  The card shows the current track, its artist, album art
+  when the player publishes a =file://= URI, and previous / play-pause / next.
+  It can call only =PlayPause=, =Next= and =Previous= on a bus name that starts
+  with =org.mpris.MediaPlayer2.=; it cannot start a program, read a file the
+  player did not publish, or touch the lock.
+- *Weather.*  A worker asks wttr.in over HTTPS for =#:weather-location= (for
+  example ="Oslo"=), caches the answer in =$XDG_CACHE_HOME/loka/weather=, and
+  refreshes it every =#:weather-refresh= seconds.  It is off by default; the
+  place name is the only thing sent.  A missing TLS backend makes the card say
+  it is unavailable, never the lock.
+- *Battery.*  The card reads =/sys/class/power_supply= and nothing else: no
+  D-Bus service, no subprocess, no privileged call.
+- *Every card is opt-in and presentation-only.*  =#:music=, =#:weather= and
+  =#:battery= are =#f= by default; each has a corner (=#:music-position= and
+  friends), a frosted card style, and no path to =submit=, =unlock= or
+  =release_lock=.  The controls are not focusable, so the password field keeps
+  the keyboard.
+- *A widget is still a thing on screen.*  A track title, an artist, cover art
+  and a place name are visible to anyone who can see the locked screen.  Leave
+  =#:music= and =#:weather= off on a shared or public machine; the battery card
+  says nothing beyond the charge.
+
 * Requirements
 
 | Requirement | Why you need it |
@@ -154,6 +202,8 @@ changed.
 | pkg-config | finds GTK, layer-shell and Guile at build time |
 | Linux-PAM (runtime) | authenticates the session user; its *development* files are optional |
 | A Wayland compositor | with =ext-session-lock-v1= for the real thing, or layer shell for the fallback |
+| glib-networking (optional) | TLS for the weather card; without it the card reports that weather is unavailable and the lock is unaffected |
+| gdk-pixbuf loaders (optional) | wallpaper formats beyond the ones your GTK install already loads |
 
 Optional, but useful: =xvfb-run= if you want to run the test suite or
 =loka --check= on a headless machine.
@@ -420,6 +470,7 @@ Under a minute, from a fresh clone:
 #+begin_src sh
 cargo build --release
 ./target/release/loka --print-settings   # the defaults, one key per line
+./target/release/loka --preview          # the real surface, in a window; try your theme here
 ./target/release/loka --compliance       # the security matrix; 1 means "no lock"
 ./target/release/loka --lock             # cover this session
 #+end_src
@@ -490,6 +541,7 @@ leading dashes (=loka check= is =loka --check=).
 | =loka --check= | Print how this machine would lock and authenticate, then exit.  Never asks for a password. |
 | =loka --compliance= | Print the security compliance matrix, then exit =0= when a lock may be taken and =1= when it may not. |
 | =loka --print-settings= | Print the settings a lock screen would use, then exit.  No display, no lock. |
+| =loka --preview= | Draw the lock surface in an ordinary window, with live widgets, without locking or authenticating.  For theme work. |
 | =loka --test-auth= | Type a password here and print which stack checked it. |
 | =loka --version=, =-v= | Print the version. |
 | =loka --help=, =-h= | Print the usage message. |
@@ -552,22 +604,73 @@ A file imports the settings language and names only what it wants to change:
 
 ** Every key, and what it is
 
+*** Copy, colour and glass
+
 | Key | Default | Meaning |
 |-----------------------------+---------------------+-------------------------------------------------------|
 | =#:message= | ="Locked"= | The line a monitor other than the primary one shows.  =#:locked-message= is the theme module's spelling of the same key and still works. |
 | =#:prompt= | ="Enter your password"= | The line above the password entry on the primary monitor. |
 | =#:background= | ="#0c0e12"= | The colour behind every monitor's surface. |
-| =#:panel= | ="#181b22"= | The colour of the centred panel. |
+| =#:background-image= | =(none)= | A wallpaper path; =~= is expanded, and an unreadable file is logged and skipped. |
+| =#:background-blur= | =32= | How strongly the wallpaper is blurred, in pixels (=0=–=128=). |
+| =#:background-dim= | =20= | A black veil over the wallpaper, in percent (=0=–=100=). |
+| =#:background-fit= | =cover= | =cover=, =contain=, =fill= or =scale-down=. |
+| =#:gradient-start=, =#:gradient-end= | =(none)= | A diagonal gradient; both colours are needed to draw it. |
+| =#:panel= | ="rgba(24, 27, 34, 0.72)"= | The panel's CSS colour, alpha included. |
+| =#:panel-border= | ="rgba(255, 255, 255, 0.10)"= | The panel's border colour. |
+| =#:panel-border-width= | =1= | The panel's border width, in pixels (=0=–=12=). |
+| =#:panel-shadow= | =#t= | A soft drop shadow under the panel. |
+| =#:panel-halign=, =#:panel-valign= | =center= | =start=, =center= or =end=; =#:panel-margin= is the distance from the edge then (=0=–=800=). |
 | =#:foreground= | ="#eef1f7"= | Clock, date, prompt and message colour. |
+| =#:accent= | ="#7aa2f7"= | Focus rings and hover states. |
 | =#:error-color= | ="#ff8f8f"= | "Incorrect password." and the other refusals. |
+| =#:font-family= | =(system)= | A family for every piece of text. |
+| =#:extra-css= | =(empty)= | CSS appended after the generated rules, for what the keys do not name. |
+
+*** Clock, field and controls
+
+| Key | Default | Meaning |
+|-----------------------------+---------------------+-------------------------------------------------------|
 | =#:clock-format= | ="%H:%M"= | A =strftime(3)= format for the clock. |
 | =#:date-format= | ="%A, %d %B"= | A =strftime(3)= format for the date under the clock. |
 | =#:clock-size= | =64= | Clock font size, in pixels (=12=–=240=). |
 | =#:date-size= | =18= | Date font size, in pixels (=8=–=96=). |
+| =#:clock-weight= | =300= | The clock's font weight (=100=–=900=). |
+| =#:show-date= | =#t= | Whether the date is drawn. |
+| =#:show-prompt= | =#t= | Whether the prompt above the field is drawn. |
+| =#:show-unlock-button= | =#t= | Whether the Unlock button is drawn; Enter always submits. |
 | =#:panel-radius= | =18= | Panel corner radius, in pixels (=0=–=96=). |
 | =#:panel-padding= | =32= | Space inside the panel, in pixels (=0=–=128=). |
 | =#:entry-width= | =320= | The password entry's minimum width, in pixels (=160=–=1600=). |
-| =#:extra-css= | =(empty)= | CSS appended after the generated rules, for what the keys do not name. |
+| =#:entry-placeholder= | =(none)= | A line shown while the field is empty. |
+| =#:entry-radius= | =12= | The field's corner radius, in pixels (=0=–=64=). |
+| =#:entry-background= | ="rgba(10, 12, 16, 0.55)"= | The field's fill. |
+| =#:entry-border= | ="rgba(255, 255, 255, 0.14)"= | The field's border colour. |
+| =#:fade-in= | =#t= | Whether the surface fades in. |
+| =#:fade-ms= | =220= | How long that fade lasts, in milliseconds (=0=–=4000=). |
+| =#:hide-cursor= | =#t= | Whether the pointer is hidden while locked. |
+
+*** Mini widgets
+
+| Key | Default | Meaning |
+|-----------------------------+---------------------+-------------------------------------------------------|
+| =#:widget-background= | ="rgba(20, 24, 31, 0.55)"= | The fill of a mini widget's frosted card. |
+| =#:widget-border= | ="rgba(255, 255, 255, 0.10)"= | The card's border colour. |
+| =#:widget-radius= | =18= | The card's corner radius, in pixels (=0=–=64=). |
+| =#:widget-padding= | =14= | Space inside a card, in pixels (=0=–=64=). |
+| =#:widget-margin= | =28= | Space between a card and the screen edge, in pixels (=0=–=400=). |
+| =#:widget-size= | =13= | The card's base text size, in pixels (=8=–=48=). |
+| =#:music= | =#f= | Draw the MPRIS music card. |
+| =#:music-position= | =top-right= | A corner: =top-left=, =top-center=, =top-right=, =bottom-left=, =bottom-center= or =bottom-right=. |
+| =#:music-art= | =#t= | Draw the album art a player publishes as a =file://= URI. |
+| =#:music-controls= | =#t= | Draw previous / play-pause / next. |
+| =#:weather= | =#f= | Draw the weather card. |
+| =#:weather-position= | =top-left= | A corner, as =#:music-position=. |
+| =#:weather-location= | =(none)= | The place asked about; required for the card to fetch. |
+| =#:weather-units= | =metric= | =metric= (or =celsius=) and =imperial= (or =fahrenheit=). |
+| =#:weather-refresh= | =900= | Seconds between refreshes (=60=–=86400=); the last good answer is cached. |
+| =#:battery= | =#f= | Draw the battery card. |
+| =#:battery-position= | =bottom-right= | A corner, as =#:music-position=. |
 
 Sizes are clamped to those ranges before they reach GTK, so a stray =900= is a
 large clock, not a broken lock screen.
@@ -577,6 +680,30 @@ is deliberately no key for the PAM service or the strict switch — the stack is
 chosen and verified by =loka --check=, and the environment variables below still
 own that decision, because a lock screen must not be talked out of a password by
 the file it is drawing from.
+
+A frosted-glass theme with the three cards, in full:
+
+#+begin_src scheme
+(use-modules (loka config))
+
+(loka! #:background-image "~/Pictures/wall.png"
+       #:background-blur 40
+       #:background-dim 25
+       #:panel "rgba(18, 22, 29, 0.62)"
+       #:panel-radius 26
+       #:panel-padding 38
+       #:panel-border "rgba(255, 255, 255, 0.12)"
+       #:accent "#8ab4f8"
+       #:font-family "Inter Display"
+       #:entry-placeholder "Password"
+       #:music #t
+       #:music-position 'top-right
+       #:weather #t
+       #:weather-location "Oslo"
+       #:weather-position 'top-left
+       #:battery #t
+       #:battery-position 'bottom-right)
+#+end_src
 
 =#:unavailable-message= was removed with the passwordless lock screen.  There is
 no screen left that asks for a keystroke instead of a password, so a file that
@@ -590,10 +717,18 @@ widgets carry stable classes you can target:
 
 - =.loka-lock= — the lock window itself
 - =.loka-lock-background= — the full-surface colour behind everything
+- =.loka-lock-wallpaper= — the decoded wallpaper, painted at the chosen fit
+- =.loka-lock-dim= — the veil between the wallpaper and the panel
 - =.loka-lock-panel= — the centred panel
 - =.loka-lock-clock=, =.loka-lock-date=, =.loka-lock-message=
 - =.loka-lock-error= — refusals, and the "authentication is unavailable" line
+- =.loka-lock-entry= — the password field
 - =.loka-lock-unlock= — the Unlock button
+- =.loka-lock-widget-layer= — the overlay that holds the mini widgets
+- =.loka-lock-widget=, =.loka-lock-widget-title=, =.loka-lock-widget-subtitle=
+- =.loka-lock-music=, =.loka-lock-music-art= — the music card and its cover
+- =.loka-lock-weather=, =.loka-lock-weather-temp= — the weather card
+- =.loka-lock-battery= — the battery card
 
 For example:
 
@@ -615,9 +750,13 @@ None of them ever blocks a lock.
 - A file that *raises* is reported (=loka: could not read the settings: Scheme
   raised an exception: ...=) and the lock screen comes up with the defaults.  A
   colour is never a reason to leave a session unlocked.
-- A key the file does not name keeps its default; =#f= means "unset" (the
-  default again); an option this page does not know is *ignored* rather than
-  refused, so a newer file can carry something an older loka does not read.
+- A key the file does not name keeps its default.  For =#f= on a boolean key
+  (=panel-shadow=, =show-date=, =show-prompt=, =show-unlock-button=,
+  =fade-in=, =hide-cursor=, =music=, =music-art=, =music-controls=,
+  =weather=, =battery=) it means off; on every other key it means
+  "unset" (the default again).  An option this page does not know is *ignored*
+  rather than refused, so a newer file can carry something an older loka does
+  not read.
 - =loka --lock= hands a path given with =--config= on to the lock process it
   starts, so both read the same file, and the lock log names the file the
   settings were read from.
@@ -782,6 +921,17 @@ What loka guarantees, in one place:
   ends the lock, and no passwordless screen.  The only ways out are a verified
   password, the compositor ending the lock, or the lock releasing itself because
   this machine provably cannot check one.
+- *Mini widgets are presentation, not a way in.*  The music, weather and battery
+  cards live inside the lock surface and have no =submit=, =unlock= or
+  =release_lock= call.  The MPRIS controls can do only PlayPause, Next and
+  Previous, and their buttons cannot take focus from the password field.
+- *The preview is not a lock.*  =loka --preview= opens a decorated window,
+  writes none of the lock's runtime files and never asks PAM for an answer;
+  Enter and Unlock say so.  A session lock can only be taken by =--lock=.
+- *The weather card is the only network access, and it is opt-in.*  It asks the
+  fixed host =wttr.in= over HTTPS, and the place name is the only thing sent;
+  the answer is cached under =$XDG_CACHE_HOME/loka/weather=.  With =#:weather
+  #f= (the default) loka opens no network connection.
 - *Nothing is locked that cannot be opened.*  Thirteen controls -- the catalog in
   [[file:docs/compliance.org][docs/compliance.org]] -- are evaluated before the first surface exists.  One
   required failure means no lock and a logged reason, never a session covered by
@@ -809,6 +959,11 @@ What it does not claim:
 - The layer-shell fallback is a *compatibility overlay*.  It grabs the keyboard
   exclusively on the primary output, but only =ext-session-lock-v1= is
   compositor-enforced.  =loka --check= tells you which one you have.
+- The weather place name leaves the machine when =#:weather= is on.  It is a
+  third-party service, and its answer is data to display, not a security
+  decision.
+- Album art is a file the *player* chooses to publish over MPRIS; loka only
+  reads =file://= URIs and draws what it finds.
 - loka is a Wayland program.  There is no X11 path, and it will not pretend.
 
 * Using loka as a library
@@ -847,6 +1002,9 @@ because the lock must be a separate process.
 | "Incorrect password" for a password I know is right | =loka --test-auth= — it names the stack and says whether it refused or could not check |
 | The lock screen says authentication is unavailable | =loka --check= — read the =loaded:=, =service:=, =helper:= lines and the probe notes |
 | My settings are ignored | =loka --print-settings --config PATH= — and remember a broken file is reported, then replaced by the defaults |
+| The weather card says weather is unavailable | It needs =glib-networking= for TLS and a reachable =wttr.in=; set =#:weather-location=, then check the lock log |
+| The music card is missing | It only appears while an MPRIS player owns =org.mpris.MediaPlayer2.*=; =playerctl -l= should name one |
+| The wallpaper is missing | Use an absolute path or =~=; a relative path is relative to the lock process's working directory, and an unreadable file is logged |
 | =(loka config)= cannot be found | Set =LOKA_SCHEME_DIR= to the tree holding =loka/config.scm= |
 | The lock screen is blank on this compositor | It will have exited =75= after two seconds; check the lock log, then try a different =GSK_RENDERER= |
 | "could not find loka to start the lock screen; set LOKA_BIN" | A shell without a sibling =loka= binary: point =LOKA_BIN= at it |
@@ -860,13 +1018,17 @@ session was locked; taking the lock again".
 
 #+begin_src text
 src/auth.rs      PAM, the verified capability, the helper fallback, the per-user service
+src/battery.rs   the sysfs battery reader behind #:battery
+src/blur.rs      the wallpaper downscale and its three box passes
 src/compliance.rs the control catalog, its facts, and the lock/skip gate
 src/elf.rs       the DT_NEEDED entries of a library, so a store build can load a host one
 src/policy.rs    retry delay, submission and unusable-auth policy, no UI
 src/locker.rs    session-lock and layer-shell surfaces, supervisor, logind triggers
 src/logind.rs    the D-Bus signals that ask for a lock
+src/mpris.rs     the MPRIS poller and the three controls it is allowed to call
 src/settings.rs  --config, the scheme paths, and the settings file read into Theme
 src/theme.rs     the Rust theme model and the CSS it generates
+src/weather.rs   the fixed-host HTTPS fetch, its cache and its parser
 src/guile.rs     the reviewed Guile runtime boundary
 src/report.rs    --check
 scheme/loka/config.scm   the settings language a settings file imports
@@ -953,14 +1115,15 @@ cargo test
 ** Cutting a release
 
 #+begin_src sh
-scripts/release.sh check          # Cargo.toml and default.nix agree on a version
-scripts/release.sh set-version X.Y.Z
-scripts/release.sh verify         # fmt, clippy, tests, install smoke test, Nix and Guix when present
-scripts/release.sh publish        # tag, tarball, checksum, GitHub release
+maak check                        # fmt --check, clippy and the whole test suite
+maak release X.Y.Z "one line"     # bump every manifest, gate, commit, tag, push, release
 #+end_src
 
-=publish= pushes the branch and the tag, which is why it is a separate,
-explicit command.
+=maak release= needs a clean worktree and a =NEWS.org= heading for the version;
+it bumps =Cargo.toml=, =Cargo.lock=, =default.nix=, the Debian and RPM
+changelogs, runs =maak check=, commits, tags, pushes the branch and the tag, and
+creates the GitHub release.  =scripts/release.sh= remains the manual fallback
+for a tag and tarball without the changelog edits.
 
 ** House rules
 
