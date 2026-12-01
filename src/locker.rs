@@ -61,6 +61,8 @@ use gtk4 as gtk;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::auth::{self, AuthOutcome};
+use crate::background::{self, Kind as BackgroundKind};
+use crate::background_view::BackgroundView;
 use crate::battery;
 use crate::blur;
 use crate::compliance;
@@ -107,6 +109,10 @@ thread_local! {
     /// blurring a 4K image once per monitor would be a visible stall.
     static WALLPAPER: RefCell<Option<(String, u32, Option<gtk::gdk::Texture>)>> =
         const { RefCell::new(None) };
+    /// One media stream per video path, shared by every monitor's picture:
+    /// decoding the same movie once per surface would spend the battery for
+    /// an identical set of frames.
+    static VIDEO: RefCell<Option<(String, gtk::MediaFile)>> = const { RefCell::new(None) };
     /// The preview keeps its widgets alive here, exactly as the lock keeps its
     /// own in `CURRENT_LOCKER`; `--preview` never touches the lock state.
     static PREVIEW_LOCKER: RefCell<Option<Rc<RefCell<Locker>>>> = const { RefCell::new(None) };
@@ -1664,19 +1670,78 @@ fn preview_note(state: &Rc<RefCell<Locker>>) {
     show_error(&locker, "Preview: passwords are not checked here.");
 }
 
-/// The wallpaper, decoded and blurred once for every surface of this lock.
-fn background_picture(theme: &Theme) -> Option<gtk::Picture> {
+/// The wallpaper, decoded and blurred once for every surface of this lock, or
+/// a local video painted by GTK's media backend.  Nothing is started: the
+/// view owns the paintable and the compositor paints its frames.
+fn background_picture(theme: &Theme) -> Option<gtk::Widget> {
+    if !theme.background_video.trim().is_empty()
+        && let Some((media, media_path)) = background_media(theme)
+    {
+        let paintable: gtk::gdk::Paintable = media.clone().upcast();
+        let view = BackgroundView::new(&paintable, theme.background_blur, content_fit(theme));
+        // A configured still image is the fallback for a codec this
+        // machine cannot decode.  It is only decoded when both were set.
+        let fallback = if theme.background_image.trim().is_empty() {
+            None
+        } else {
+            wallpaper(theme)
+        };
+
+        // A missing codec must not leave a black rectangle in front of
+        // the colour or gradient: draw the still image, or hide the view and
+        // let the normal background show through.
+        let weak = view.downgrade();
+
+        media.connect_error_notify(move |media| {
+            if let Some(error) = media.error() {
+                log(&format!("could not play the background video: {error}"));
+
+                // A later monitor must not inherit an already-failed
+                // stream and miss the error that was emitted before it
+                // connected: evict the cached stream.
+                VIDEO.with(|slot| {
+                    let mut slot = slot.borrow_mut();
+
+                    if slot
+                        .as_ref()
+                        .is_some_and(|(cached, _)| *cached == media_path)
+                    {
+                        *slot = None;
+                    }
+                });
+
+                if let Some(view) = weak.upgrade() {
+                    view.show_fallback(fallback.as_ref());
+                }
+            }
+        });
+
+        // Play only after the error handler exists: a file that cannot be
+        // type-found makes GtkMediaFile report at once.
+        media.play();
+        log(&format!(
+            "playing the background video {}",
+            theme.background_video
+        ));
+
+        return Some(view.upcast());
+    }
+
     let texture = wallpaper(theme)?;
+    let picture = fitted_picture(theme);
+
+    picture.set_paintable(Some(&texture));
+
+    Some(picture.upcast())
+}
+
+/// The common geometry of a background picture, before it is given a
+/// paintable.
+fn fitted_picture(theme: &Theme) -> gtk::Picture {
     let picture = gtk::Picture::new();
 
     picture.add_css_class("loka-lock-wallpaper");
-    picture.set_paintable(Some(&texture));
-    picture.set_content_fit(match theme.background_fit {
-        BackgroundFit::Fill => gtk::ContentFit::Fill,
-        BackgroundFit::Contain => gtk::ContentFit::Contain,
-        BackgroundFit::Cover => gtk::ContentFit::Cover,
-        BackgroundFit::ScaleDown => gtk::ContentFit::ScaleDown,
-    });
+    picture.set_content_fit(content_fit(theme));
     picture.set_can_shrink(true);
     picture.set_hexpand(true);
     picture.set_vexpand(true);
@@ -1685,7 +1750,63 @@ fn background_picture(theme: &Theme) -> Option<gtk::Picture> {
     picture.set_can_target(false);
     picture.set_can_focus(false);
 
-    Some(picture)
+    picture
+}
+
+/// The content fit both a still picture and the media view use.
+fn content_fit(theme: &Theme) -> gtk::ContentFit {
+    match theme.background_fit {
+        BackgroundFit::Fill => gtk::ContentFit::Fill,
+        BackgroundFit::Contain => gtk::ContentFit::Contain,
+        BackgroundFit::Cover => gtk::ContentFit::Cover,
+        BackgroundFit::ScaleDown => gtk::ContentFit::ScaleDown,
+    }
+}
+
+/// A muted, looping media stream for `background-video`, when that path names
+/// a local video (or animated GIF) that exists.
+fn background_media(theme: &Theme) -> Option<(gtk::MediaFile, String)> {
+    let path = expand_path(theme.background_video.as_str());
+
+    if background::kind_for_path(&path) != BackgroundKind::Video {
+        log(&format!(
+            "background-video {path} is not a video or animated GIF; using the image background if there is one"
+        ));
+
+        return None;
+    }
+
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => {
+            log(&format!("background-video {path} is not a regular file"));
+
+            return None;
+        }
+        Err(error) => {
+            log(&format!("could not read background-video {path}: {error}"));
+
+            return None;
+        }
+    }
+
+    VIDEO.with(|slot| {
+        let mut slot = slot.borrow_mut();
+
+        if let Some((cached, media)) = slot.as_ref()
+            && *cached == path
+        {
+            return Some((media.clone(), path));
+        }
+
+        let media = gtk::MediaFile::for_filename(&path);
+
+        media.set_loop(true);
+        media.set_muted(true);
+        *slot = Some((path.clone(), media.clone()));
+
+        Some((media, path))
+    })
 }
 
 fn wallpaper(theme: &Theme) -> Option<gtk::gdk::Texture> {

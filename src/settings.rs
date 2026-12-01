@@ -148,8 +148,9 @@ impl Settings {
     /// One line for `--check`.
     pub fn summary(&self) -> String {
         let mut summary = format!(
-            "{} (background {}, clock {} at {}px",
+            "{} (surface {}, background {}, clock {} at {}px",
             self.source(),
+            self.theme.surface.name(),
             self.theme.background,
             self.theme.clock_format,
             self.theme.clock_size
@@ -157,6 +158,10 @@ impl Settings {
 
         if !self.theme.background_image.is_empty() {
             summary.push_str(&format!(", wallpaper {}", self.theme.background_image));
+        }
+
+        if !self.theme.background_video.is_empty() {
+            summary.push_str(&format!(", video {}", self.theme.background_video));
         }
 
         let mut widgets = Vec::new();
@@ -192,8 +197,10 @@ impl Settings {
 
         let _ = writeln!(text, "loka {}", env!("CARGO_PKG_VERSION"));
         let _ = writeln!(text, "settings: {}", self.source());
+        let _ = writeln!(text, "surface: {}", theme.surface.name());
         let _ = writeln!(text, "background: {}", theme.background);
         let _ = writeln!(text, "background-image: {}", shown(&theme.background_image));
+        let _ = writeln!(text, "background-video: {}", shown(&theme.background_video));
         let _ = writeln!(text, "background-blur: {}", theme.background_blur);
         let _ = writeln!(text, "background-dim: {}", theme.background_dim);
         let _ = writeln!(text, "background-fit: {}", theme.background_fit.name());

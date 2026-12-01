@@ -25,6 +25,12 @@ Options:
   --watch         Follow logind and lock when the session is left
   --config PATH   Read the settings file at PATH
                   (default: $XDG_CONFIG_HOME/loka/settings.scm)
+  --set-background PATH
+                  Use an image, video or animated GIF as the lock screen
+                  background: append the right setting to the settings file,
+                  then print how to preview it.  A leading `~' is expanded;
+                  the saved path is absolute.  Repeated runs append, and the
+                  last background form wins
   --check         Print how this machine would lock and authenticate, then exit
   --compliance    Print the security compliance matrix, then exit 0 when this
                   machine may be locked and 1 when it may not
@@ -67,12 +73,19 @@ fn run() -> Result<ExitCode, String> {
     let mut print_settings = false;
     let mut preview = false;
     let mut test_auth = false;
+    let mut set_background: Option<PathBuf> = None;
     let mut config: Option<PathBuf> = None;
 
-    let mut arguments = std::env::args().skip(1);
+    let mut arguments = std::env::args_os().skip(1);
 
     while let Some(argument) = arguments.next() {
-        match argument.as_str() {
+        let Some(argument_text) = argument.to_str() else {
+            return Err(format!(
+                "argument {argument:?} is not valid UTF-8; try --help"
+            ));
+        };
+
+        match argument_text {
             "--config" => {
                 let Some(path) = arguments.next() else {
                     return Err("--config needs a path; try --help".to_owned());
@@ -88,6 +101,13 @@ fn run() -> Result<ExitCode, String> {
             "--print-settings" | "print-settings" => print_settings = true,
             "--preview" | "preview" => preview = true,
             "--test-auth" | "test-auth" => test_auth = true,
+            "--set-background" => {
+                let Some(path) = arguments.next() else {
+                    return Err("--set-background needs a path; try --help".to_owned());
+                };
+
+                set_background = Some(PathBuf::from(path));
+            }
             "--version" | "-v" | "-V" => {
                 println!("loka {}", env!("CARGO_PKG_VERSION"));
 
@@ -101,6 +121,8 @@ fn run() -> Result<ExitCode, String> {
             other => {
                 if let Some(path) = other.strip_prefix("--config=") {
                     config = Some(PathBuf::from(path));
+                } else if let Some(path) = other.strip_prefix("--set-background=") {
+                    set_background = Some(PathBuf::from(path));
                 } else {
                     return Err(format!("unknown argument {other:?}; try --help"));
                 }
@@ -109,6 +131,26 @@ fn run() -> Result<ExitCode, String> {
     }
 
     let config = config.unwrap_or_else(settings::default_config_path);
+
+    // The setup helper is deliberately before every display and Scheme path:
+    // it writes one form and exits, so it works over SSH and on a machine with
+    // no compositor.
+    if let Some(source) = set_background {
+        let applied = loka::background::set(&config, &source)?;
+        let config = shell_quote(&applied.config);
+
+        println!(
+            "background {} set in {}: {}",
+            applied.kind.name(),
+            applied.config.display(),
+            applied.source.display()
+        );
+        println!(
+            "run `loka --preview --config {config}` to see it, or `loka --lock --config {config}` to use it."
+        );
+
+        return Ok(ExitCode::SUCCESS);
+    }
 
     if check {
         print!("{}", report::text(&config));
@@ -172,6 +214,23 @@ fn run() -> Result<ExitCode, String> {
     print!("{USAGE}");
 
     Ok(ExitCode::FAILURE)
+}
+
+/// A path safe to paste after a shell command.
+fn shell_quote(path: &Path) -> String {
+    let mut quoted = String::from("'");
+
+    for character in path.to_string_lossy().chars() {
+        if character == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(character);
+        }
+    }
+
+    quoted.push('\'');
+
+    quoted
 }
 
 /// The settings a lock screen works from: the file's, or the defaults when it

@@ -10,6 +10,60 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.7.0 (2026-12-01)
+
+*** Added
+
+- *Video and animated-GIF lock backgrounds.*  =#:background-video= names a
+  local movie or animated GIF.  GTK's =GtkMediaFile= paints it muted and looped
+  inside the lock surface; there is no subprocess and no dependency on Skyla,
+  mpv, swaybg or hyprpaper.  =#:background-blur= becomes a GSK blur node,
+  clipped to the surface, =#:background-dim= stays a veil, and
+  =#:background-fit= is shared with still images.  A file with no usable
+  decoder falls back to =#:background-image= when one is set, then to the
+  colour or gradient; the media error is logged.
+- *Three surface presets.*  =#:surface 'frosted= is the glass default,
+  =#:surface 'solid= paints an opaque panel, entry and widget cards, and
+  =#:surface 'ghost= is a lighter translucent palette.  A preset sets a
+  palette, and colours named in the same =loka!= call still win.
+- *=loka --set-background PATH=.*  Classifies an image, video or animated GIF,
+  resolves it to an absolute path, and appends a marked =(loka! ...)= form to
+  the settings file.  It needs no display, copies no file and escapes the path
+  as a Scheme string.  An image command clears a previous video; a video
+  command keeps an existing image as its fallback.
+
+*** Changed
+
+- =loka --print-settings= prints =surface= and =background-video=, and the
+  =--check= summary names a video background and the surface preset.
+- The generated CSS carries a =.loka-lock-video= rule when a blur is set; the
+  rule targets only the media picture, not a still wallpaper.
+
+*** Security
+
+- *Backgrounds are local.*  A video is decoded by the GTK/GStreamer stack
+  already on the machine; loka starts no program for it and backgrounds make no
+  network request.  The decoder is another parser, so a video is a file to
+  trust like any other.
+- *The setup command appends, and escapes.*  It writes one marked form, leaves
+  existing settings untouched, quotes the absolute path for Scheme, and refuses
+  a missing file, a directory or an unknown extension before opening the
+  settings file.
+
+*** Verified
+
+- =cargo fmt --all=, =cargo clippy --all-targets --locked -- -D warnings= and
+  =cargo test --locked --offline= pass, including new tests for extension
+  classification, Scheme escaping, appending and switching backgrounds, the
+  surface palettes and the video CSS rule.
+- Under Xvfb, a real WebM played and advanced between frames, an animated GIF
+  played, a 32px video blur was applied by a GSK blur node with no negative
+  size warnings, a corrupt MP4 fell back to its still image, and
+  =--set-background= wrote a settings file
+  that =--print-settings= then resolved.  The video was not exercised under a
+  real session lock or on a compositor; the X11 preview only paints the same
+  surface.
+
 ** v0.6.0 (2026-12-01)
 
 *** Added

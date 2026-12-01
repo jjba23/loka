@@ -20,6 +20,7 @@
 ;;          #:background-image "~/Pictures/wall.png"
 ;;          #:background-blur 40
 ;;          #:background-dim 25
+;;          #:surface 'frosted
 ;;          #:panel "rgba(18, 22, 29, 0.62)"
 ;;          #:panel-radius 26
 ;;          #:accent "#8ab4f8"
@@ -45,7 +46,11 @@
 ;;   prompt               the line above the password entry
 ;;   background           the colour behind every monitor's surface
 ;;   background-image     a wallpaper path; `~' is expanded
+;;   background-video     a video or animated GIF path; played muted and looped
+;;                        (`~' is expanded); takes precedence over the image
 ;;   background-blur      how strongly the wallpaper is blurred, in pixels
+;;                        (video uses a GSK blur node; 0 is sharp)
+;;   surface              frosted, solid or ghost; explicit colours always win
 ;;   background-dim       a black veil over the wallpaper, in percent
 ;;   background-fit       cover, contain, fill or scale-down
 ;;   gradient-start       the first colour of a diagonal gradient, or ""
@@ -117,6 +122,16 @@
 ;; A missing file is not an error: the program draws the module's defaults.  A
 ;; file that raises is reported and the defaults are used, so a wrong colour
 ;; never keeps a session unlocked.
+;;
+;; A video instead of a picture is one key away:
+;;
+;;   (loka! #:background-video "~/Videos/rain.webm"
+;;          #:background-blur 32
+;;          #:background-dim 20)
+;;
+;; `--set-background PATH' writes exactly that form for you, choosing image or
+;; video from the file's extension.  An image command clears a previous video;
+;; a video command keeps an existing image as its fallback.
 
 ;;; Code:
 

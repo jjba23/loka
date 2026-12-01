@@ -135,6 +135,37 @@ impl BackgroundFit {
     }
 }
 
+/// A named surface material for the panel and the mini widget cards.
+///
+/// A preset is only a starting point: colours named explicitly in the same
+/// settings file always win, whatever order they appear in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SurfaceStyle {
+    #[default]
+    Frosted,
+    Solid,
+    Ghost,
+}
+
+impl SurfaceStyle {
+    pub fn from_value(value: &SchemeValue) -> Option<Self> {
+        match text_value(value)?.to_ascii_lowercase().as_str() {
+            "frosted" | "glass" | "blur" => Some(Self::Frosted),
+            "solid" | "opaque" => Some(Self::Solid),
+            "ghost" | "clear" | "translucent" => Some(Self::Ghost),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Frosted => "frosted",
+            Self::Solid => "solid",
+            Self::Ghost => "ghost",
+        }
+    }
+}
+
 /// The units the weather card asks the service for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WeatherUnits {
@@ -166,12 +197,19 @@ pub struct Theme {
     pub background: String,
     /// A wallpaper path (`~` is expanded by the lock screen).
     pub background_image: String,
+    /// A video or animated GIF path (`~` is expanded by the lock screen).
+    pub background_video: String,
     /// How strongly the wallpaper is blurred, in pixels; `0` is sharp.
+    ///
+    /// For a video the media view paints a clipped GSK blur; for a still
+    /// image the lock screen blurs the decoded pixels itself.
     pub background_blur: u32,
     /// A black veil over the wallpaper, in percent.
     pub background_dim: u32,
     /// How the wallpaper is fitted.
     pub background_fit: BackgroundFit,
+    /// The named surface preset the panel and widgets start from.
+    pub surface: SurfaceStyle,
     /// The first colour of an optional diagonal gradient.
     pub gradient_start: String,
     /// The second colour of that gradient; both must be set to draw it.
@@ -271,9 +309,11 @@ impl Default for Theme {
         Self {
             background: "#0c0e12".to_owned(),
             background_image: String::new(),
+            background_video: String::new(),
             background_blur: 32,
             background_dim: 20,
             background_fit: BackgroundFit::Cover,
+            surface: SurfaceStyle::Frosted,
             gradient_start: String::new(),
             gradient_end: String::new(),
             panel: "rgba(24, 27, 34, 0.72)".to_owned(),
@@ -342,6 +382,14 @@ impl Theme {
                 }
                 ("background-image", SchemeValue::Text(value)) => {
                     theme.background_image = value.clone();
+                }
+                ("background-video", SchemeValue::Text(value)) => {
+                    theme.background_video = value.clone();
+                }
+                ("surface", value) => {
+                    if let Some(style) = SurfaceStyle::from_value(value) {
+                        theme.surface = style;
+                    }
                 }
                 ("background-fit", value) => {
                     if let Some(fit) = BackgroundFit::from_value(value) {

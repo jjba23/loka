@@ -35,6 +35,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod auth;
+pub mod background;
+pub mod background_view;
 pub mod battery;
 pub mod blur;
 pub mod compliance;

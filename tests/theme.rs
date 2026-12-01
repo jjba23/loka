@@ -62,6 +62,8 @@ fn a_user_file_overrides_only_what_it_sets(guile: &Guile) {
     assert!(css.contains("background-color: #101820;"));
     assert!(css.contains("font-size: 96px;"));
     assert!(css.contains("letter-spacing: 2px;"));
+    // No video is configured, so there is no dead video rule to carry.
+    assert!(!css.contains(".loka-lock-video"));
 }
 
 fn a_configuration_that_raises_is_refused(guile: &Guile) {

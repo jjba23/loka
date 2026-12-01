@@ -11,9 +11,13 @@
 ;;
 ;;   background            the colour behind every monitor's surface
 ;;   background-image      a wallpaper path; `~' is expanded by the lock screen
+;;   background-video      a local video or animated GIF; muted and looped
 ;;   background-blur       how strongly the wallpaper is blurred, in pixels
+;;                         (video uses a clipped GSK blur node)
 ;;   background-dim        a black veil over the wallpaper, in percent
 ;;   background-fit        cover, contain, fill or scale-down
+;;   surface               frosted, solid or ghost; a palette for the panel,
+;;                         entry and widget cards
 ;;   gradient-start        the first colour of a diagonal gradient, or ""
 ;;   gradient-end          the second colour of that gradient, or ""
 ;;   panel                 the colour (any CSS colour, alpha included) of the
@@ -75,6 +79,7 @@
 ;;   (loka! #:background-image "~/Pictures/wall.png"
 ;;          #:background-blur 40
 ;;          #:background-dim 25
+;;          #:surface 'frosted
 ;;          #:panel "rgba(20, 24, 31, 0.62)"
 ;;          #:panel-radius 26
 ;;          #:accent "#8ab4f8"
@@ -112,13 +117,56 @@
   "True when VALUE means \"this option was not named\"."
   (eq? value %unset))
 
+;; A surface preset is a palette, not a single colour.  It is applied before
+;; the rest of the call's keywords, so a colour named in the same call still
+;; wins; naming a surface in a later call makes that call's palette the base.
+(define %surface-colours
+  '((frosted
+     (panel . "rgba(24, 27, 34, 0.72)")
+     (panel-border . "rgba(255, 255, 255, 0.10)")
+     (entry-background . "rgba(10, 12, 16, 0.55)")
+     (entry-border . "rgba(255, 255, 255, 0.14)")
+     (widget-background . "rgba(20, 24, 31, 0.55)")
+     (widget-border . "rgba(255, 255, 255, 0.10)"))
+    (solid
+     (panel . "#181b22")
+     (panel-border . "rgba(255, 255, 255, 0.08)")
+     (entry-background . "#101319")
+     (entry-border . "rgba(255, 255, 255, 0.10)")
+     (widget-background . "#14181f")
+     (widget-border . "rgba(255, 255, 255, 0.08)"))
+    (ghost
+     (panel . "rgba(10, 12, 16, 0.42)")
+     (panel-border . "rgba(255, 255, 255, 0.06)")
+     (entry-background . "rgba(10, 12, 16, 0.36)")
+     (entry-border . "rgba(255, 255, 255, 0.08)")
+     (widget-background . "rgba(10, 12, 16, 0.38)")
+     (widget-border . "rgba(255, 255, 255, 0.06)"))))
+
+(define (surface-name surface)
+  "The canonical name of SURFACE, with the aliases and strings accepted."
+  (let ((surface (if (string? surface)
+                     (string->symbol (string-downcase surface))
+                     surface)))
+    (cond ((memq surface '(solid opaque)) 'solid)
+          ((memq surface '(ghost clear translucent)) 'ghost)
+          (else 'frosted))))
+
+(define (paint-surface! surface)
+  "Set the palette SURFACE names, before this call's explicit colours."
+  (set-theme! 'surface (surface-name surface))
+  (for-each (lambda (pair) (set-theme! (car pair) (cdr pair)))
+            (assq-ref %surface-colours (surface-name surface))))
+
 (define %default-theme
   (list
    (cons 'background "#0c0e12")
    (cons 'background-image "")
+   (cons 'background-video "")
    (cons 'background-blur 32)
    (cons 'background-dim 20)
    (cons 'background-fit 'cover)
+   (cons 'surface 'frosted)
    (cons 'gradient-start "")
    (cons 'gradient-end "")
    (cons 'panel "rgba(24, 27, 34, 0.72)")
@@ -187,9 +235,11 @@
 (define* (configure-lock! #:key
                           background
                           background-image
+                          background-video
                           background-blur
                           background-dim
                           background-fit
+                          surface
                           gradient-start
                           gradient-end
                           panel
@@ -247,13 +297,18 @@
 Only the keys given are changed.  Sizes are pixels and formats are
 strftime(3) strings; EXTRA-CSS is appended after the generated stylesheet.
 A key this module does not know is ignored, so a newer settings language can
-carry an option an older installed module has never heard of.
+carry an option an older installed module has never heard of.  SURFACE applies
+a palette before the other colours in this call, so naming `#:surface 'solid'
+and an explicit panel colour works in either order; a later call that names
+only SURFACE resets the palette to that preset.
 
 The boolean options accept #f: they default to an internal `unset' value, so
 turning a default-on effect off is a real change rather than a request to keep
 the default."
+  (when surface (paint-surface! surface))
   (when background (set-theme! 'background background))
   (when background-image (set-theme! 'background-image background-image))
+  (when background-video (set-theme! 'background-video background-video))
   (when background-blur (set-theme! 'background-blur background-blur))
   (when background-dim (set-theme! 'background-dim background-dim))
   (when background-fit (set-theme! 'background-fit background-fit))

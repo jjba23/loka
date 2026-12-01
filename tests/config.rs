@@ -86,6 +86,118 @@ fn a_complete_file_sets_every_key(guile: &Guile, directory: &Path) {
     assert!(text.contains("settings: "));
 }
 
+/// A surface preset paints a palette, and colours named beside it win --
+/// whichever order the keywords appear in.  A video path is a video, not an
+/// image, and a white veil is not needed to see the difference.
+fn surface_presets_and_video_backgrounds_resolve(guile: &Guile, directory: &Path) {
+    let preset = write(
+        directory,
+        r##"
+(use-modules (loka config))
+
+(loka! #:surface "Solid"
+       #:background-video "~/Videos/rain.webm"
+       #:background-blur 24)
+"##,
+    );
+    let resolved = guile.settings(&preset).expect("the preset is read");
+    let theme = &resolved.theme;
+
+    assert_eq!(theme.surface, loka::theme::SurfaceStyle::Solid);
+    assert_eq!(theme.background_video, "~/Videos/rain.webm");
+    assert_eq!(theme.panel, "#181b22");
+    assert_eq!(theme.widget_background, "#14181f");
+    assert_eq!(theme.background_blur, 24);
+    assert!(resolved.text().contains("surface: solid"));
+    assert!(
+        resolved
+            .text()
+            .contains("background-video: ~/Videos/rain.webm")
+    );
+
+    // The explicit panel and widget colours are not lost because the preset
+    // was named in the same call, nor because of keyword order.
+    let explicit = write(
+        directory,
+        r##"
+(use-modules (loka config))
+
+(loka! #:panel "#123456"
+       #:widget-background "#234567"
+       #:surface 'solid)
+"##,
+    );
+    let theme = guile
+        .settings(&explicit)
+        .expect("explicit colours with a preset")
+        .theme;
+
+    assert_eq!(theme.surface, loka::theme::SurfaceStyle::Solid);
+    assert_eq!(theme.panel, "#123456");
+    assert_eq!(theme.widget_background, "#234567");
+    // Colours the preset owns and the file did not override stay solid.
+    assert_eq!(theme.panel_border, "rgba(255, 255, 255, 0.08)");
+}
+
+/// The setup helper writes forms that switch backgrounds: an image clears a
+/// video, a video leaves the image as a fallback, and the file still evaluates.
+fn set_background_switches_between_image_and_video(guile: &Guile, directory: &Path) {
+    let config = directory.join("set-background.scm");
+    let picture = directory.join("wall.png");
+    let video = directory.join("rain.mp4");
+
+    std::fs::write(&picture, b"not decoded by this test").expect("picture");
+    std::fs::write(&video, b"not decoded by this test").expect("video");
+
+    let image = loka::background::set(&config, &picture).expect("set image");
+
+    assert_eq!(image.kind, loka::background::Kind::Image);
+
+    let theme = guile
+        .settings(&config)
+        .expect("read the image settings")
+        .theme;
+
+    assert_eq!(
+        theme.background_image,
+        picture.to_string_lossy().into_owned()
+    );
+    assert!(theme.background_video.is_empty());
+
+    let video = loka::background::set(&config, &video).expect("set video");
+
+    assert_eq!(video.kind, loka::background::Kind::Video);
+
+    let theme = guile
+        .settings(&config)
+        .expect("read the video settings")
+        .theme;
+
+    assert_eq!(
+        theme.background_video,
+        video.source.to_string_lossy().into_owned()
+    );
+    // The image is the fallback while the video plays; it is not discarded.
+    assert_eq!(
+        theme.background_image,
+        picture.to_string_lossy().into_owned()
+    );
+
+    // And back again: an image after a video must be the one that is drawn.
+    loka::background::set(&config, &picture).expect("set image again");
+
+    let theme = guile
+        .settings(&config)
+        .expect("read the image settings again")
+        .theme;
+
+    assert_eq!(
+        theme.background_image,
+        picture.to_string_lossy().into_owned()
+    );
+    assert!(theme.background_video.is_empty());
+}
+
 /// No file is not an error, and it is not a Guile start either: a lock screen
 /// with nothing configured draws the defaults.
 fn a_missing_file_yields_the_defaults() {
@@ -322,6 +434,8 @@ fn main() {
 
     a_complete_file_sets_every_key(&guile, directory.path());
     the_visual_and_widget_keys_resolve(&guile, directory.path());
+    surface_presets_and_video_backgrounds_resolve(&guile, directory.path());
+    set_background_switches_between_image_and_video(&guile, directory.path());
     a_missing_file_yields_the_defaults();
     a_broken_file_is_an_error_with_defaults_still_available(&guile, directory.path());
     unknown_keys_and_unset_values_are_ignored(&guile, directory.path());

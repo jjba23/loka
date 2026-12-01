@@ -14,7 +14,7 @@ itself enforces, that authenticates through the PAM stack your machine already
 has, and that always lets *you* back in.
 #+end_quote
 
-[[./badges/license-mit.svg]] [[./badges/version-0.4.0.svg]] [[./badges/rust-1.92.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
+[[./badges/license-mit.svg]] [[./badges/version-0.7.0.svg]] [[./badges/rust-1.92.svg]] [[./badges/gtk-4.18.svg]] [[./badges/guile-3.0.svg]]
 [[./badges/wayland-ext-session-lock.svg]] [[./badges/platform-linux.svg]]
 
 ** What it is
@@ -150,6 +150,20 @@ changed.
   =#:background-blur= and =#:background-dim= set how soft and how dark it is,
   and =#:background-fit= picks cover, contain, fill or scale-down.  A wallpaper
   that cannot be read is logged and the colour background stays.
+- *Video, without a player or a wallpaper engine.*  =#:background-video= names
+  a local movie or animated GIF.  GTK's media backend paints it muted and
+  looped inside the lock surface; loka starts no subprocess and needs no
+  Skyla, mpv, swaybg or hyprpaper.  The same blur, dim and fit settings apply,
+  and a codec this machine cannot decode falls back to =#:background-image=
+  when one is set, then to the colour or gradient.
+- *Three surface materials.*  =#:surface 'frosted= is the default glass;
+  =#:surface 'solid= paints an opaque panel, entry and widget cards;
+  =#:surface 'ghost= is a lighter, more transparent version.  A preset sets a
+  palette, and colours named in the same =loka!= call still win.
+- *A setup command that writes the Scheme for you.*  =loka --set-background
+  ~/Pictures/wall.png= (or a =~/Videos/rain.webm=) records an absolute path in
+  the settings file and makes it the background, keeping an existing image as
+  a video's fallback.  It works over SSH, needs no display, and copies nothing.
 - *Any CSS colour, alpha included.*  The panel, the password entry and the mini
   widget cards all take =#rrggbb=, =rgba(...)= or a named colour, so
   translucency is a value rather than a separate switch.  =#:gradient-start= and
@@ -204,6 +218,7 @@ changed.
 | A Wayland compositor | with =ext-session-lock-v1= for the real thing, or layer shell for the fallback |
 | glib-networking (optional) | TLS for the weather card; without it the card reports that weather is unavailable and the lock is unaffected |
 | gdk-pixbuf loaders (optional) | wallpaper formats beyond the ones your GTK install already loads |
+| GStreamer 1.0 and its codec plugins (optional) | video and animated-GIF backgrounds; without a suitable decoder the still image or colour is used |
 
 Optional, but useful: =xvfb-run= if you want to run the test suite or
 =loka --check= on a headless machine.
@@ -470,6 +485,7 @@ Under a minute, from a fresh clone:
 #+begin_src sh
 cargo build --release
 ./target/release/loka --print-settings   # the defaults, one key per line
+./target/release/loka --set-background ~/Pictures/wall.png  # write the Scheme
 ./target/release/loka --preview          # the real surface, in a window; try your theme here
 ./target/release/loka --compliance       # the security matrix; 1 means "no lock"
 ./target/release/loka --lock             # cover this session
@@ -538,6 +554,7 @@ leading dashes (=loka check= is =loka --check=).
 | =loka --lock-now= | Present the lock screen in this process.  Internal: =--lock= starts the lock process with this, never by hand. |
 | =loka --watch= | Follow logind and lock on =Lock=, =PrepareForSleep(true)= and the session's =Active=false=.  Runs until killed. |
 | =loka --config PATH= | Read the settings file at =PATH= instead of the default.  Also spelled ~--config=PATH~. |
+| =loka --set-background PATH= | Use an image, video or animated GIF as the lock background: append the right =loka!= form to the settings file and print how to preview it.  Works without a display. |
 | =loka --check= | Print how this machine would lock and authenticate, then exit.  Never asks for a password. |
 | =loka --compliance= | Print the security compliance matrix, then exit =0= when a lock may be taken and =1= when it may not. |
 | =loka --print-settings= | Print the settings a lock screen would use, then exit.  No display, no lock. |
@@ -611,10 +628,12 @@ A file imports the settings language and names only what it wants to change:
 | =#:message= | ="Locked"= | The line a monitor other than the primary one shows.  =#:locked-message= is the theme module's spelling of the same key and still works. |
 | =#:prompt= | ="Enter your password"= | The line above the password entry on the primary monitor. |
 | =#:background= | ="#0c0e12"= | The colour behind every monitor's surface. |
-| =#:background-image= | =(none)= | A wallpaper path; =~= is expanded, and an unreadable file is logged and skipped. |
-| =#:background-blur= | =32= | How strongly the wallpaper is blurred, in pixels (=0=–=128=). |
+| =#:background-image= | =(none)= | A still wallpaper path; =~= is expanded, and an unreadable file is logged and skipped. |
+| =#:background-video= | =(none)= | A local video or animated GIF path; played muted and looped.  Takes precedence over the image, which becomes its fallback. |
+| =#:background-blur= | =32= | How strongly the wallpaper is blurred, in pixels (=0=–=128=).  Still images are blurred on the CPU; video is blurred with a GSK node, clipped to the surface. |
 | =#:background-dim= | =20= | A black veil over the wallpaper, in percent (=0=–=100=). |
 | =#:background-fit= | =cover= | =cover=, =contain=, =fill= or =scale-down=. |
+| =#:surface= | =frosted= | =frosted=, =solid= or =ghost=.  Sets the panel, entry and widget palette; explicit colours in the same call win. |
 | =#:gradient-start=, =#:gradient-end= | =(none)= | A diagonal gradient; both colours are needed to draw it. |
 | =#:panel= | ="rgba(24, 27, 34, 0.72)"= | The panel's CSS colour, alpha included. |
 | =#:panel-border= | ="rgba(255, 255, 255, 0.10)"= | The panel's border colour. |
@@ -705,6 +724,95 @@ A frosted-glass theme with the three cards, in full:
        #:battery-position 'bottom-right)
 #+end_src
 
+** Backgrounds and surfaces
+
+Set one from a terminal, then look at it without locking:
+
+#+begin_src sh
+loka --set-background ~/Pictures/wall.png
+loka --set-background ~/Videos/rain.webm   # or an animated GIF
+loka --preview
+#+end_src
+
+=loka --set-background= resolves the file to an absolute path and appends a
+marked =(loka! ...)= form to =$XDG_CONFIG_HOME/loka/settings.scm= (or the
+=--config= file).  It works without a display, never copies or moves the file,
+and leaves the rest of the settings alone.  Setting an image clears a previous
+video; setting a video leaves an existing image in place as the fallback, and
+the video still wins.  An extension loka does not recognise is refused before
+anything is written.
+
+The same thing by hand, as a frosted still:
+
+#+begin_src scheme
+(use-modules (loka config))
+
+(loka! #:background-image "~/Pictures/wall.png"
+       #:background-blur 40
+       #:background-dim 25
+       #:background-fit 'cover
+       #:surface 'frosted)
+#+end_src
+
+A muted, looping video, with a still fallback for a machine without the codec:
+
+#+begin_src scheme
+(loka! #:background-video "~/Videos/rain.webm"
+       #:background-image "~/Pictures/wall.png"
+       #:background-blur 32
+       #:background-dim 20)
+#+end_src
+
+When both are named, the video is what plays and the image is the fallback; a
+video that cannot be decoded is logged and the image, colour or gradient shows
+instead.  Setting an image with the helper clears a previous video; setting a
+video keeps an existing image as that fallback.  The image is decoded and
+blurred once per lock; video frames are painted by GTK and, when
+=#:background-blur= is above zero, blurred with a GSK blur node and clipped to
+the surface, so the blur does not leave a dark frame at the edges.
+
+A solid surface, with no glass at all:
+
+#+begin_src scheme
+(loka! #:surface 'solid
+       #:background "#0d1117")
+#+end_src
+
+A ghost surface over a picture:
+
+#+begin_src scheme
+(loka! #:surface 'ghost
+       #:background-image "~/Pictures/wall.png"
+       #:background-blur 24
+       #:background-dim 35)
+#+end_src
+
+A preset is a palette: =#:surface 'solid= sets the panel, the password entry and
+the widget cards to opaque colours.  Any colour named in the same =loka!= call
+wins, whatever its position in the argument list:
+
+#+begin_src scheme
+(loka! #:surface 'solid
+       #:panel "#10141c"
+       #:widget-background "#161b24")
+#+end_src
+
+Naming only =#:surface= in a later call resets that palette to the preset.  The
+keys a preset owns are =#:panel=, =#:panel-border=, =#:entry-background=,
+=#:entry-border=, =#:widget-background= and =#:widget-border=.
+
+Video needs GTK's media backend and GStreamer 1.0 with a decoder for the file's
+container and codec.  loka does not bundle a player: it asks GTK for a
+=GtkMediaFile=, sets it muted and looping, and paints it.  A short, modest-size
+clip is kinder to the battery than a feature film; =#:background-blur 0= keeps
+video sharp and avoids the extra compositing pass.  As with any media file, the
+decoder is another parser, so use files you trust.
+
+loka is independent of wallpaper engines.  Skyla is a separate GTK wallpaper
+project whose use of =GtkMediaFile= informed this design; loka imports neither
+its code nor its runtime, and Skyla, mpv, swaybg, hyprpaper and feh are not
+required for any of the above.
+
 =#:unavailable-message= was removed with the passwordless lock screen.  There is
 no screen left that asks for a keystroke instead of a password, so a file that
 still names the key loads and the option is ignored, exactly like any other
@@ -718,6 +826,7 @@ widgets carry stable classes you can target:
 - =.loka-lock= — the lock window itself
 - =.loka-lock-background= — the full-surface colour behind everything
 - =.loka-lock-wallpaper= — the decoded wallpaper, painted at the chosen fit
+- =.loka-lock-video= — the video/GIF view; its GSK blur is clipped to the surface
 - =.loka-lock-dim= — the veil between the wallpaper and the panel
 - =.loka-lock-panel= — the centred panel
 - =.loka-lock-clock=, =.loka-lock-date=, =.loka-lock-message=
@@ -1005,6 +1114,8 @@ because the lock must be a separate process.
 | The weather card says weather is unavailable | It needs =glib-networking= for TLS and a reachable =wttr.in=; set =#:weather-location=, then check the lock log |
 | The music card is missing | It only appears while an MPRIS player owns =org.mpris.MediaPlayer2.*=; =playerctl -l= should name one |
 | The wallpaper is missing | Use an absolute path or =~=; a relative path is relative to the lock process's working directory, and an unreadable file is logged |
+| My video background shows only the colour | Install GStreamer 1.0 and the decoder for that file's container/codec; the lock log names the media error.  Set =#:background-image= as a still fallback |
+| =--set-background= refuses my file | It accepts the image and video extensions listed by =--help=; a file with no known extension needs a =#:background-image= or =#:background-video= written by hand |
 | =(loka config)= cannot be found | Set =LOKA_SCHEME_DIR= to the tree holding =loka/config.scm= |
 | The lock screen is blank on this compositor | It will have exited =75= after two seconds; check the lock log, then try a different =GSK_RENDERER= |
 | "could not find loka to start the lock screen; set LOKA_BIN" | A shell without a sibling =loka= binary: point =LOKA_BIN= at it |
@@ -1018,6 +1129,8 @@ session was locked; taking the lock again".
 
 #+begin_src text
 src/auth.rs      PAM, the verified capability, the helper fallback, the per-user service
+src/background.rs the image/video classification and --set-background's append
+src/background_view.rs the fitted, clipped GSK blur for a video background
 src/battery.rs   the sysfs battery reader behind #:battery
 src/blur.rs      the wallpaper downscale and its three box passes
 src/compliance.rs the control catalog, its facts, and the lock/skip gate
