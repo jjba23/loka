@@ -36,8 +36,8 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 - =loka --print-settings= prints =surface= and =background-video=, and the
   =--check= summary names a video background and the surface preset.
-- The generated CSS carries a =.loka-lock-video= rule when a blur is set; the
-  rule targets only the media picture, not a still wallpaper.
+- A video background is blurred with a clipped GSK blur node; the generated
+  CSS carries no video filter, and a still wallpaper keeps its CPU blur.
 
 *** Security
 
