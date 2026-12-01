@@ -1,3 +1,9 @@
+loka (0.7.0-1) unstable; urgency=medium
+
+  * Video and animated-GIF lock-screen backgrounds, frosted/solid/ghost surface presets, and a native --set-background setup command.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 01 Dec 2026 12:25:07 +0100
+
 loka (0.6.0-1) unstable; urgency=medium
 
   * Frosted glass, visual options and opt-in secure mini widgets: blurred wallpapers, translucent panels, MPRIS music, weather and battery cards, and a safe --preview.

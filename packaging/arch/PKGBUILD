@@ -6,7 +6,7 @@
 
 # Maintainer: Josep Bigorra <jjbigorra@gmail.com>
 pkgname=loka
-pkgver=0.6.0
+pkgver=0.7.0
 pkgrel=1
 pkgdesc="Wayland lock screen and session authenticator in Rust and GNU Guile Scheme"
 arch=('x86_64' 'aarch64')
