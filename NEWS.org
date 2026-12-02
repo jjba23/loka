@@ -10,6 +10,12 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.7.1 (2026-12-02)
+
+*** Changed
+
+- Builds against Guix master at ecbebf72; nothing else changed.
+
 ** v0.7.0 (2026-12-01)
 
 *** Added

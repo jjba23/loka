@@ -1,3 +1,9 @@
+loka (0.7.1-1) unstable; urgency=medium
+
+  * Builds against Guix master at ecbebf72; nothing else changed.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Wed, 02 Dec 2026 14:07:23 +0100
+
 loka (0.7.0-1) unstable; urgency=medium
 
   * Video and animated-GIF lock-screen backgrounds, frosted/solid/ghost surface presets, and a native --set-background setup command.

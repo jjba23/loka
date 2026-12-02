@@ -16,7 +16,7 @@
 #
 
 Name:           loka
-Version:        0.7.0
+Version:        0.7.1
 Release:        0
 Summary:        Wayland lock screen and session authenticator in Rust and GNU Guile Scheme
 License:        MIT
@@ -105,6 +105,8 @@ scripts/install.sh --prefix /usr --destdir %{buildroot} --no-build
 %{_datadir}/guile/site/3.0/loka
 
 %changelog
+* Wed Dec 02 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.7.1
+- Builds against Guix master at ecbebf72; nothing else changed.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.7.0
 - Video and animated-GIF lock-screen backgrounds, frosted/solid/ghost surface presets, and a native --set-background setup command.
 * Tue Dec 01 2026 Josep Bigorra <jjbigorra@gmail.com> - 0.6.0
