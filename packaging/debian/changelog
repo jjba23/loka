@@ -1,3 +1,9 @@
+loka (0.7.2-1) unstable; urgency=medium
+
+  * Pin Guix master.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 07 Dec 2026 17:41:44 +0100
+
 loka (0.7.1-1) unstable; urgency=medium
 
   * Builds against Guix master at ecbebf72; nothing else changed.

@@ -10,6 +10,12 @@ This project adheres to [[https://semver.org/spec/v2.0.0.html][Semantic Versioni
 
 * Releases
 
+** v0.7.2 (2026-12-07)
+
+*** Changed
+
+- Pin Guix master.
+
 ** v0.7.1 (2026-12-02)
 
 *** Changed
